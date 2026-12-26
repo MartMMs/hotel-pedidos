@@ -1,0 +1,2 @@
+{ "name": "Entregas do Hotel", "short_name": "Entregas", "start_url": "/", "display": "standalone",
+  "background_color": "#FFFFFF", "theme_color": "#FFFFFF", "icons": [] }

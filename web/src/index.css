@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@theme {
+  --color-fundo: #FFFFFF;
+  --color-superficie: #F4F4F5;
+  --color-tinta: #09090B;
+  --color-sangue: #991B1B;
+  --color-ambar: #D97706;
+}
+body { background: var(--color-fundo); color: var(--color-tinta); }
+@layer base {
+  /* Sem zoom por toque duplo; anel de foco só no teclado. */
+  button { touch-action: manipulation; }
+  button:not(:disabled) { cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--color-tinta); outline-offset: 2px; }
+}

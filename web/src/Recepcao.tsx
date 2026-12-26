@@ -1,0 +1,326 @@
+import { useEffect, useRef, useState } from 'react';
+import { Bell, Check, ClipboardCopy, Minus, Plus } from 'lucide-react';
+import { CONFERENCIA, atencao, descrever, haQuanto, urgente, useStore, type Pedido, type Qtds } from './store';
+
+const DESFAZER_MS = 4000;
+const ponteiroFino = () => window.matchMedia('(pointer: fine)').matches;
+const botao = 'flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-fundo px-3 text-sm font-semibold hover:border-tinta hover:bg-zinc-100 active:bg-zinc-200';
+
+type Filtro = 'todos' | 'pendentes' | 'consumo';
+const FILTROS: Record<Filtro, { nome: string; vale: (p: Pedido) => boolean }> = {
+  todos: { nome: 'Todos', vale: () => true },
+  // Pendente = ainda falta entregar algo (em aberto, bloqueado, parcial ou indisponível).
+  pendentes: { nome: 'Pendentes', vale: (p) => p.status !== 'ENTREGUE' && p.status !== 'CONFERIDO' },
+  consumo: { nome: 'Com Consumo', vale: (p) => Object.values(p.consumo ?? {}).some((n) => n > 0) },
+};
+
+export function Recepcao() {
+  const { pedidos, online, d } = useStore();
+  const [aba, setAba] = useState<'lancamento' | 'fila'>('lancamento');
+  const [filtro, setFiltro] = useState<Filtro>('todos');
+  // "Ciente" some da tela na hora, mas só vai ao servidor depois do prazo de desfazer.
+  const [baixas, setBaixas] = useState<{ id: number; uh: string; enviada: boolean }[]>([]);
+  const timers = useRef(new Map<number, number>());
+
+  const tirarBaixa = (id: number) => setBaixas((bs) => bs.filter((b) => b.id !== id));
+  function ciente(p: Pedido) {
+    setBaixas((bs) => [...bs, { id: p.id, uh: p.uh, enviada: false }]);
+    timers.current.set(p.id, window.setTimeout(async () => {
+      setBaixas((bs) => bs.map((b) => (b.id === p.id ? { ...b, enviada: true } : b)));
+      await d({ tipo: 'arquivar', id: p.id });
+      tirarBaixa(p.id); // se o servidor recusou, o card volta para a fila
+    }, DESFAZER_MS));
+  }
+  function desfazer(id: number) {
+    clearTimeout(timers.current.get(id));
+    tirarBaixa(id);
+  }
+
+  const fila = pedidos
+    .filter((p) => !p.arquivado && (p.status !== 'ENTREGUE' || p.porOperador) && !baixas.some((b) => b.id === p.id))
+    .sort((a, b) => Number(b.status === 'BLOQUEADO_NP') - Number(a.status === 'BLOQUEADO_NP') || a.criadoEm - b.criadoEm);
+  const visiveis = fila.filter(FILTROS[filtro].vale);
+  const trocarAba = (a: typeof aba) => { setAba(a); window.scrollTo(0, 0); };
+  const desfaziveis = baixas.filter((b) => !b.enviada);
+
+  return (
+    <div className="flex flex-col lg:h-[calc(100dvh-45px)]">
+      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-fundo lg:static">
+        <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1.5 lg:px-6">
+          <h1 className="font-bold">Recepção</h1>
+          <span role="status" className="flex items-center gap-1.5 text-sm text-zinc-500">
+            <span className={`h-2 w-2 rounded-full ${online ? 'bg-tinta' : 'border border-zinc-500'}`} />
+            {online ? 'Ao vivo' : 'Reconectando…'}
+          </span>
+          <div role="group" aria-label="Filtrar fila" className={`gap-2 sm:ml-auto ${aba === 'fila' ? 'flex' : 'hidden lg:flex'}`}>
+            {(Object.keys(FILTROS) as Filtro[]).map((f) => (
+              <button key={f} onClick={() => setFiltro(f)} aria-pressed={filtro === f}
+                className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${filtro === f ? 'border-tinta bg-tinta text-fundo' : 'border-zinc-300 text-zinc-600 hover:border-tinta hover:text-tinta'}`}>
+                {FILTROS[f].nome} <span className="font-normal tabular-nums">{fila.filter(FILTROS[f].vale).length}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 border-t border-zinc-200 lg:hidden">
+          {([['lancamento', 'Lançamento'], ['fila', `Fila ao Vivo (${fila.length})`]] as const).map(([a, nome]) => (
+            <button key={a} onClick={() => trocarAba(a)} aria-pressed={aba === a}
+              className={`min-h-12 border-b-2 font-semibold ${aba === a ? 'border-tinta' : 'border-transparent text-zinc-500'}`}>{nome}</button>
+          ))}
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)]">
+        {/* As duas partes ficam montadas: trocar de aba não perde o rascunho. */}
+        <div className={`lg:block lg:overflow-y-auto lg:border-r lg:border-zinc-200 lg:bg-zinc-50 lg:scroll-pb-80 ${aba === 'lancamento' ? '' : 'hidden'}`}>
+          <Lancamento />
+        </div>
+        <section className={`p-4 lg:block lg:overflow-y-auto lg:p-6 ${desfaziveis.length ? 'pb-24 lg:pb-24' : ''} ${aba === 'fila' ? '' : 'hidden'}`}>
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">Fila ao vivo ({visiveis.length})</h2>
+          <ul className="flex flex-col gap-2">
+            {visiveis.map((p) => <CardRecepcao key={p.id} p={p} ciente={() => ciente(p)} />)}
+          </ul>
+          {!visiveis.length && <p className="py-10 text-center text-zinc-500">{filtro === 'todos' ? 'Nenhum pedido na fila' : 'Nenhum pedido neste filtro'}</p>}
+          {filtro === 'todos' && <EntreguesHoje />}
+        </section>
+      </div>
+
+      <div role="status" className="fixed inset-x-4 bottom-4 z-30 flex flex-col gap-2 sm:left-auto sm:w-80 lg:right-6">
+        {desfaziveis.map((b) => (
+          <div key={b.id} className="flex items-center justify-between gap-3 rounded-lg bg-tinta py-1 pl-4 pr-1 text-sm text-fundo">
+            <span>UH {b.uh} saiu da fila</span>
+            <button onClick={() => desfazer(b.id)} className="min-h-11 rounded-md px-3 font-bold underline underline-offset-4 hover:bg-zinc-800 focus-visible:-outline-offset-4 focus-visible:outline-fundo">Desfazer</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Lancamento() {
+  const { d, limites, catalogo } = useStore();
+  const [uh, setUh] = useState('');
+  const [qtds, setQtds] = useState<Qtds>({});
+  const [obs, setObs] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const uhRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Sem limite cadastrado vale o teto do servidor (50); conferência é uma por pedido.
+  const maximo = (i: string) => (i === CONFERENCIA ? 1 : limites[i] ?? 50);
+  const somar = (i: string, n: number) => setQtds((qs) => {
+    const { [i]: atual = 0, ...resto } = qs;
+    const novo = Math.min(atual + n, maximo(i));
+    if (novo <= 0) return resto;
+    return { ...qs, [i]: novo };
+  });
+  const total = Object.values(qtds).reduce((s, n) => s + n, 0);
+  const soObs = !total && !!obs.trim(); // ex.: "vazamento no banheiro"
+  const valido = uh.length === 4 && (total > 0 || soObs) && !enviando;
+
+  function limpar() { setUh(''); setQtds({}); setObs(''); }
+
+  async function lancar(e: React.FormEvent) {
+    e.preventDefault();
+    if (!valido) return;
+    setEnviando(true);
+    const ok = await d({ tipo: 'lancar', uh, itens: qtds, obs: obs.trim() });
+    setEnviando(false);
+    if (!ok) return;
+    limpar();
+    // No tablet, focar a UH abriria o teclado virtual sozinho.
+    if (ponteiroFino()) uhRef.current?.focus();
+    else (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  // Dentro de um campo o Enter já envia o formulário; aqui cobre o Esc e o Enter sem nada em foco.
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      if (e.repeat || !formRef.current?.offsetParent) return; // aba escondida não responde
+      if (e.key === 'Escape') { limpar(); if (ponteiroFino()) uhRef.current?.focus(); }
+      if (e.key === 'Enter' && e.target === document.body) formRef.current.requestSubmit();
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, []);
+
+  const campo = 'w-full rounded-lg border border-zinc-300 bg-fundo px-4 outline-none placeholder:text-zinc-400 focus:border-tinta focus:ring-1 focus:ring-tinta';
+  const grade = (nomes: string[]) => (
+    <div className="grid grid-cols-2 gap-2">
+      {nomes.map((i) => {
+        const q = qtds[i] ?? 0, cheio = q >= maximo(i);
+        return (
+          <button key={i} type="button" onClick={() => somar(i, 1)} aria-disabled={cheio}
+            className={`flex min-h-12 min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm font-semibold ${q ? 'border-tinta' : 'border-zinc-300'} ${cheio ? 'cursor-not-allowed bg-zinc-200 text-zinc-500' : 'bg-fundo hover:border-tinta active:bg-zinc-200'}`}>
+            <span className="min-w-0 break-words leading-tight">{i}</span>
+            {q ? <span className="shrink-0 rounded bg-tinta px-1.5 text-xs leading-5 text-fundo tabular-nums">{i in limites ? `${q}/${limites[i]}` : q}</span>
+              : i in limites ? <span className="shrink-0 text-xs font-normal text-zinc-500">máx {limites[i]}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <form ref={formRef} onSubmit={lancar} className="flex flex-col gap-5 p-4 lg:min-h-full lg:p-6 lg:pb-0"
+      // Clique de mouse não tira o foco do campo: o próximo Enter envia, em vez de repetir o item clicado.
+      onMouseDown={(e) => { if (ponteiroFino() && (e.target as HTMLElement).closest('button')) e.preventDefault(); }}>
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Lançamento rápido</h2>
+      <div>
+        <label htmlFor="uh" className="mb-1 block text-sm font-medium">UH</label>
+        <input id="uh" ref={uhRef} autoFocus={ponteiroFino()} autoComplete="off" inputMode="numeric" pattern="[0-9]*" maxLength={4} value={uh} placeholder="0000"
+          onChange={(e) => setUh(e.target.value.replace(/\D/g, ''))}
+          className={`${campo} py-2 text-4xl font-bold tabular-nums tracking-wider`} />
+      </div>
+      <fieldset>
+        <legend className="mb-2 text-sm font-medium">Enxoval / Quarto</legend>
+        {grade(catalogo.ENXOVAL)}
+      </fieldset>
+      <fieldset>
+        <legend className="mb-2 text-sm font-medium">Frigobar / Copa</legend>
+        {grade([...catalogo.COPA, CONFERENCIA])}
+      </fieldset>
+      <div>
+        <label htmlFor="obs" className="mb-1 block text-sm font-medium">Observação (opcional)</label>
+        <input id="obs" value={obs} onChange={(e) => setObs(e.target.value)} autoComplete="off" placeholder="Ex.: Sprite Zero se tiver" className={`${campo} py-3`} />
+      </div>
+
+      <div className="mt-auto flex flex-col gap-3 lg:sticky lg:-bottom-px lg:-mx-6 lg:border-t lg:border-zinc-200 lg:bg-zinc-50 lg:px-6 lg:py-4">
+        {total > 0 && (
+          <section aria-label="Resumo do pedido" className="overflow-hidden rounded-lg border border-zinc-300 bg-fundo">
+            <div className="flex items-center justify-between pl-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Resumo · UH {uh || '—'}</h3>
+              <button type="button" onClick={() => setQtds({})} className="min-h-11 rounded-lg px-3 text-sm font-medium text-zinc-600 underline-offset-4 hover:text-tinta hover:underline">Limpar</button>
+            </div>
+            <ul className="max-h-[min(9.5rem,14dvh)] overflow-y-auto border-t border-zinc-200">
+              {Object.entries(qtds).map(([i, q]) => {
+                const cheio = q >= maximo(i);
+                return (
+                  <li key={i} className="flex items-center gap-2 border-b border-zinc-100 py-0.5 pl-3 pr-1 text-sm last:border-0">
+                    <span className="min-w-0 flex-1 break-words font-medium">{i}</span>
+                    <button type="button" onClick={() => somar(i, -1)} aria-label={`Tirar 1 ${i}`} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-zinc-100 active:bg-zinc-200 focus-visible:-outline-offset-2"><Minus size={18} /></button>
+                    <span className="w-6 text-center font-bold tabular-nums">{q}</span>
+                    <button type="button" onClick={() => somar(i, 1)} aria-disabled={cheio} aria-label={`Mais 1 ${i}`}
+                      className={`grid h-11 w-11 place-items-center rounded-lg focus-visible:-outline-offset-2 ${cheio ? 'cursor-not-allowed text-zinc-300' : 'hover:bg-zinc-100 active:bg-zinc-200'}`}><Plus size={18} /></button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        <button disabled={!valido} className="min-h-14 rounded-lg bg-tinta px-4 text-lg font-bold tabular-nums text-fundo hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-tinta">
+          Lançar para UH {uh || '—'} ({soObs ? 'só observação' : `${total} ${total === 1 ? 'item' : 'itens'}`}) <span aria-hidden>↵</span>
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const ROTULO: Record<Pedido['status'], string> = {
+  AGUARDANDO: 'Aguardando', EM_ROTA: 'Em Rota', BLOQUEADO_NP: 'Bloqueado NP', PARCIAL: 'Parcial',
+  INDISPONIVEL: 'Indisponível', ENTREGUE: 'Entregue', CONFERIDO: 'Frigobar conferido',
+};
+// Status em que o operador terminou mas a recepção ainda precisa ver o retorno.
+const RETORNO: Pedido['status'][] = ['PARCIAL', 'INDISPONIVEL', 'CONFERIDO'];
+
+// Na recepção os registros de corredor já aparecem na fila; no operador entram aqui também.
+export function EntreguesHoje({ comCorredor = false }: { comCorredor?: boolean }) {
+  const { pedidos } = useStore();
+  const lista = pedidos.filter((p) => p.status === 'ENTREGUE' && (comCorredor || !p.porOperador)).sort((a, b) => (b.finalizadoEm ?? 0) - (a.finalizadoEm ?? 0));
+  if (!lista.length) return comCorredor ? <p className="mt-16 text-center text-zinc-500">Nenhuma entrega hoje</p> : null;
+  return (
+    <>
+      <h2 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-zinc-500">Entregues hoje ({lista.length})</h2>
+      <ul className="flex flex-col divide-y divide-zinc-200 rounded-lg bg-superficie text-sm">
+        {lista.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-baseline gap-x-3 px-3 py-2">
+            <span className="w-12 font-bold tabular-nums">{p.uh}</span>
+            <span className="flex-1">{descrever(p.itens)}</span>
+            <span className="text-zinc-500">{p.operador ?? ''} · {p.finalizadoEm ? new Date(p.finalizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+// navigator.clipboard só existe em HTTPS/localhost; na rede do hotel (http) usa o jeito antigo.
+async function copiar(texto: string) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(texto);
+  const t = document.createElement('textarea');
+  t.value = texto;
+  t.style.position = 'fixed';
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  if (!ok) throw new Error('cópia recusada');
+}
+
+function CardRecepcao({ p, ciente }: { p: Pedido; ciente: () => void }) {
+  const { agora, d, catalogo } = useStore();
+  const [addAberto, setAddAberto] = useState(false);
+  const [copia, setCopia] = useState<'' | 'ok' | 'falhou'>('');
+  const aberto = p.status === 'AGUARDANDO' || p.status === 'EM_ROTA';
+  const np = p.status === 'BLOQUEADO_NP';
+  const retorno = RETORNO.includes(p.status) || p.porOperador;
+  const u = aberto && urgente(p, agora), a = aberto && atencao(p, agora);
+  const alerta = u || np || p.status === 'PARCIAL';
+
+  useEffect(() => {
+    if (!copia) return;
+    const t = setTimeout(() => setCopia(''), 2000);
+    return () => clearTimeout(t);
+  }, [copia]);
+
+  const copiarPMS = () => copiar(`UH ${p.uh} - Frigobar: ${descrever(p.consumo ?? {}) || 'sem consumo'}`)
+    .then(() => setCopia('ok'), () => setCopia('falhou'));
+
+  return (
+    <li className={`rounded-lg border border-zinc-200 bg-fundo p-4 ${alerta ? 'border-l-4 border-l-sangue' : 'pl-[19px]'}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <span className="min-w-24 text-4xl font-bold tabular-nums">{p.uh}</span>
+        <div className="min-w-0 flex-1 basis-52">
+          <div className="font-semibold">{descrever(p.itens) || p.obs}</div>
+          {p.obs && descrever(p.itens) && <div className="text-sm text-zinc-500">{p.obs}</div>}
+          <div className="text-sm">
+            <span className={np || p.status === 'PARCIAL' ? 'font-bold text-sangue' : ''}>{p.porOperador ? 'Registrado no corredor' : ROTULO[p.status]}</span>
+            {p.operador && p.status !== 'AGUARDANDO' && ` · ${p.operador}`}
+            {p.motivo && ` · ${p.motivo}`}
+          </div>
+          <div className={`text-sm tabular-nums ${u ? 'font-bold text-sangue' : a ? 'font-bold' : 'text-zinc-500'}`}>
+            {haQuanto(p.criadoEm, agora)}{u && ' · Urgente'}
+          </div>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {aberto && <>
+            <button onClick={() => setAddAberto((v) => !v)} aria-expanded={addAberto} className={botao}><Plus size={16} />Item</button>
+            <button onClick={() => d({ tipo: 'cobrar', id: p.id })} disabled={p.cobrado}
+              aria-label={`Hóspede da UH ${p.uh} cobrando`} title="Hóspede cobrando"
+              className={p.cobrado ? 'grid h-11 w-11 place-items-center rounded-lg bg-sangue text-fundo' : `${botao} w-11 px-0`}><Bell size={20} /></button>
+          </>}
+          {np && <button onClick={() => d({ tipo: 'autorizar', id: p.id })} className="min-h-11 rounded-lg bg-tinta px-4 font-bold text-fundo hover:bg-zinc-800">Autorizar Entrada</button>}
+          {retorno && <button onClick={ciente} aria-label={`Ciente, tirar UH ${p.uh} da fila`} className={botao}><Check size={16} />Ciente</button>}
+        </div>
+      </div>
+
+      {p.status === 'PARCIAL' && p.entregues && (
+        <p className="mt-3 rounded bg-superficie px-3 py-2 text-sm"><b>Entregue:</b> {descrever(p.entregues) || 'nada'} <span className="text-zinc-500">(pedido: {descrever(p.itens)})</span></p>
+      )}
+      {p.status === 'CONFERIDO' && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-tinta py-1.5 pl-3 pr-1.5 text-fundo">
+          <span className="min-w-0 flex-1 basis-40 font-semibold">Consumo: {descrever(p.consumo ?? {}) || 'nenhum'}</span>
+          <button onClick={copiarPMS} className="flex min-h-11 min-w-44 items-center justify-center gap-1.5 rounded-md bg-fundo px-3 text-sm font-bold text-tinta hover:bg-zinc-200 focus-visible:outline-fundo">
+            {copia === 'ok' ? <><Check size={16} />Copiado</> : <><ClipboardCopy size={16} />{copia ? 'Não copiou' : 'Copiar para PMS'}</>}
+          </button>
+        </div>
+      )}
+      {addAberto && aberto && (
+        <div className="mt-3 flex flex-wrap gap-2 border-t border-zinc-200 pt-3">
+          {[...catalogo.ENXOVAL, ...catalogo.COPA].map((i) => (
+            <button key={i} onClick={() => d({ tipo: 'addItem', id: p.id, item: i })} className={botao}><Plus size={14} />{i}</button>
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
