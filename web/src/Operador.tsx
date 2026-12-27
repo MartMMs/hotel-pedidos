@@ -1,36 +1,39 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCheck, CircleAlert, Package, Pencil, Plus, Shirt, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, Baby, CheckCheck, CircleAlert, Package, Plus, Shirt, X } from 'lucide-react';
+import { Cancelado, Card, Toast, type Feito } from './Card';
+import { Emprestimos } from './Emprestimos';
 import { Lavanderia } from './Lavanderia';
-import { EntreguesHoje } from './Recepcao';
+import { Historico } from './Historico';
 import { Chips } from './Chips';
 import {
-  CONFERENCIA, IMPEDIMENTOS, cronometro, descrever, ehConferencia, nomeAndar,
-  resumoCopa, urgente, atencao, useStore, type Acao, type Pedido, type Qtds,
+  CONFERENCIA, INSPECAO, descrever, entregaveis, nomeAndar, prioridade, resumoCopa, useStore, type Pedido, type Qtds,
 } from './store';
-import { botao, botaoForte, campo } from './ui';
+import { botao, botaoForte, campo, useVoltar } from './ui';
 
-type Feito = { pedido: Pedido; texto: string };
-type Enviar = (a: Acao, feito?: string) => void;
+const atalho = `${botao} flex-col !gap-0.5 !px-1 py-1.5`;
+const PREDIOS = [['', 'Todos'], ['1', 'Prédio 1'], ['2', 'Prédio 2']] as const;
 
 export function Operador() {
-  const { pedidos, agora, usuario } = useStore();
+  const { pedidos: todos, agora, usuario } = useStore();
+  const pedidos = todos.filter((p) => p.setor !== 'ROOM_SERVICE'); // o admin recebe todos
+  const [predio, setPredio] = useState('');
   const [desfazer, setDesfazer] = useState<Feito | null>(null);
   const [registrando, setRegistrando] = useState(false);
-  const [pagina, setPagina] = useState<'entregues' | 'rouparia' | null>(null);
+  const [pagina, setPagina] = useState<'entregues' | 'rouparia' | 'emprestimos' | null>(null);
+  useVoltar(!!pagina, () => setPagina(null));
+  useVoltar(registrando, () => setRegistrando(false));
 
-  useEffect(() => {
-    if (!desfazer) return;
-    const t = setTimeout(() => setDesfazer(null), 5000);
-    return () => clearTimeout(t);
-  }, [desfazer]);
-
-  const visiveis = pedidos.filter((p) => p.status === 'AGUARDANDO' || (p.status === 'EM_ROTA' && p.operadorId === usuario.id));
-  const urgentes = visiveis.filter((p) => urgente(p, agora)).sort((a, b) => a.criadoEm - b.criadoEm);
+  const meu = (p: Pedido) => p.operadorId === usuario.id;
+  const minhaFila = pedidos.filter((p) => p.status === 'AGUARDANDO' || (p.status === 'EM_ROTA' && meu(p)));
+  const noPredio = (p: Pedido, qual = predio) => p.uh.startsWith(qual);
+  const visiveis = minhaFila.filter((p) => noPredio(p));
+  const cancelados = pedidos.filter((p) => p.status === 'CANCELADO' && meu(p));
+  const colegas = pedidos.filter((p) => p.status === 'EM_ROTA' && !meu(p) && !(CONFERENCIA in p.itens) && !(INSPECAO in p.itens) && noPredio(p));
+  const topo = visiveis.filter((p) => prioridade(p, agora) < 3).sort((a, b) => prioridade(a, agora) - prioridade(b, agora) || a.criadoEm - b.criadoEm);
   const grupos = new Map<string, Pedido[]>();
-  for (const p of visiveis.filter((p) => !urgente(p, agora)).sort((a, b) => a.uh.localeCompare(b.uh)))
+  for (const p of visiveis.filter((p) => prioridade(p, agora) === 3).sort((a, b) => a.uh.localeCompare(b.uh)))
     grupos.set(nomeAndar(p.uh), [...(grupos.get(nomeAndar(p.uh)) ?? []), p]);
   const copa = descrever(resumoCopa(pedidos, usuario.id));
-  const entreguesHoje = pedidos.filter((p) => p.status === 'ENTREGUE').length;
   const aguardandoNP = pedidos.filter((p) => p.status === 'BLOQUEADO_NP' && p.operadorId === usuario.id).length;
 
   if (pagina)
@@ -39,7 +42,7 @@ export function Operador() {
         <button onClick={() => setPagina(null)} className="flex min-h-12 items-center gap-2 border-b border-zinc-200 px-4 py-3 font-semibold">
           <ArrowLeft size={20} /> Voltar aos pedidos
         </button>
-        <div className={`flex-1 overflow-y-auto pb-6 ${pagina === 'entregues' ? 'px-3' : ''}`}>{pagina === 'entregues' ? <EntreguesHoje comCorredor /> : <Lavanderia />}</div>
+        <div className={`flex-1 overflow-y-auto pb-6 ${pagina === 'rouparia' ? '' : 'px-3'}`}>{pagina === 'entregues' ? <Historico /> : pagina === 'emprestimos' ? <Emprestimos completo /> : <Lavanderia />}</div>
       </div>
     );
 
@@ -56,18 +59,30 @@ export function Operador() {
           {visiveis.length} {visiveis.length === 1 ? 'pedido' : 'pedidos'}
           {aguardandoNP > 0 && <span className="font-semibold text-ambar"> · {aguardandoNP} aguardando liberação NP</span>}
         </p>
-        <div className="mb-3 grid grid-cols-2 gap-2">
-          <button onClick={() => setPagina('entregues')} className={botao}>
-            <CheckCheck size={18} className="shrink-0" /> Entregues ({entreguesHoje})
-          </button>
-          <button onClick={() => setPagina('rouparia')} className={botao}>
-            <Shirt size={18} /> Rouparia
-          </button>
+        <div className="mb-3 grid grid-cols-3 gap-2">
+          <button onClick={() => setPagina('entregues')} className={atalho}><CheckCheck size={18} />Entregues</button>
+          <button onClick={() => setPagina('rouparia')} className={atalho}><Shirt size={18} />Rouparia</button>
+          <button onClick={() => setPagina('emprestimos')} className={atalho}><Baby size={18} />Empréstimos</button>
         </div>
-        {urgentes.length > 0 && <Grupo titulo="Urgente" pedidos={urgentes} aoEntregar={setDesfazer} />}
+        <div role="group" aria-label="Filtrar por prédio" className="mb-3 grid grid-cols-3 gap-2">
+          {PREDIOS.map(([v, nome]) => (
+            <button key={v} onClick={() => setPredio(v)} aria-pressed={predio === v}
+              className={`min-h-11 rounded-lg border px-2 text-sm font-semibold ${predio === v ? 'border-tinta bg-tinta text-fundo' : 'border-zinc-300 text-zinc-600'}`}>
+              {nome} <span className="font-normal tabular-nums">{minhaFila.filter((p) => noPredio(p, v)).length}</span>
+            </button>
+          ))}
+        </div>
+        {cancelados.map((p) => <Cancelado key={p.id} p={p} />)}
+        {topo.length > 0 && <Grupo titulo="Prioridade" pedidos={topo} aoEntregar={setDesfazer} />}
         {[...grupos].map(([titulo, ps]) => <Grupo key={titulo} titulo={titulo} pedidos={ps} aoEntregar={setDesfazer} />)}
         {visiveis.length === 0 && (
-          <p className="mt-16 flex flex-col items-center gap-2 text-center text-zinc-600"><CheckCheck size={32} />Nenhum pedido para entregar agora.<br />Os novos aparecem aqui sozinhos.</p>
+          <p className="mt-16 flex flex-col items-center gap-2 text-center text-zinc-600"><CheckCheck size={32} />{minhaFila.length ? `Nada no Prédio ${predio}. Há pedidos no outro prédio.` : <>Nenhum pedido para entregar agora.<br />Os novos aparecem aqui sozinhos.</>}</p>
+        )}
+        {colegas.length > 0 && (
+          <details className="mt-6 border-t border-zinc-200">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-zinc-600">Com colegas ({colegas.length})</summary>
+            <ul className="flex flex-col gap-2">{colegas.map((p) => <Card key={p.id} p={p} aoEntregar={setDesfazer} />)}</ul>
+          </details>
         )}
       </div>
 
@@ -85,139 +100,11 @@ export function Operador() {
 function Grupo({ titulo, pedidos, aoEntregar }: { titulo: string; pedidos: Pedido[]; aoEntregar: (f: Feito) => void }) {
   return (
     <section className="mb-4">
-      <h2 className={`mb-2 flex items-center gap-1.5 text-sm font-bold ${titulo === 'Urgente' ? 'text-sangue' : ''}`}>{titulo === 'Urgente' && <CircleAlert size={16} />}{titulo}</h2>
+      <h2 className={`mb-2 flex items-center gap-1.5 text-sm font-bold ${titulo === 'Prioridade' ? 'text-sangue' : ''}`}>{titulo === 'Prioridade' && <CircleAlert size={16} />}{titulo}</h2>
       <ul className="flex flex-col gap-2">
         {pedidos.map((p) => <Card key={p.id} p={p} aoEntregar={aoEntregar} />)}
       </ul>
     </section>
-  );
-}
-
-const opcao = `${botao} min-h-12 !justify-start text-left`;
-type Painel = null | 'impedimento' | 'parcial' | 'frigobar';
-
-function Card({ p, aoEntregar }: { p: Pedido; aoEntregar: (f: Feito) => void }) {
-  const { agora, d } = useStore();
-  const [painel, setPainel] = useState<Painel>(null);
-  const [ocupado, setOcupado] = useState(false);
-  const u = urgente(p, agora), a = atencao(p, agora);
-  const borda = u ? 'border-2 border-sangue' : a ? 'border-l-8 border-ambar' : 'border-l-8 border-zinc-300';
-  const conf = ehConferencia(p);
-  const alternar = (x: Painel) => setPainel((atual) => (atual === x ? null : x));
-
-  const enviar: Enviar = async (acao, feito) => {
-    setOcupado(true);
-    const ok = await d(acao);
-    if (ok && feito) aoEntregar({ pedido: p, texto: feito });
-    // ASSUMIR vira ENTREGUE no mesmo lugar: a pausa evita que um toque duplo já finalize o pedido.
-    if (acao.tipo === 'assumir') await new Promise((r) => setTimeout(r, 700));
-    setOcupado(false);
-  };
-
-  function principal() {
-    if (p.status === 'AGUARDANDO') enviar({ tipo: 'assumir', id: p.id });
-    else if (conf) alternar('frigobar');
-    else enviar({ tipo: 'entregar', id: p.id }, 'entrega concluída');
-  }
-
-  return (
-    <li className={`rounded-xl bg-superficie ${borda}`}>
-      <div className="flex items-start gap-3 p-3">
-        <span className="text-4xl font-bold leading-none tabular-nums">{p.uh}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2">
-            <span className={`tabular-nums ${u ? 'font-bold text-sangue' : a ? 'font-bold text-ambar' : 'text-zinc-600'}`}>{cronometro(p, agora)}</span>
-            {u && <span className="rounded bg-sangue px-1.5 text-xs font-bold text-fundo">URGENTE</span>}
-            {p.status === 'EM_ROTA' && <span className="whitespace-nowrap text-xs font-semibold">Em rota</span>}
-          </div>
-          <ul className="font-semibold">
-            {Object.entries(p.itens).map(([nome, n]) => (
-              <li key={nome}>
-                {nome === CONFERENCIA ? nome : `${n} ${nome}`}
-                {p.novos.includes(nome) && <span className="ml-1.5 rounded bg-ambar px-1 text-xs font-bold text-fundo">NOVO</span>}
-              </li>
-            ))}
-          </ul>
-          {p.obs && <div className="text-sm text-zinc-600">{p.obs}</div>}
-        </div>
-        <button onClick={() => alternar('impedimento')} aria-expanded={painel === 'impedimento'}
-          className="-mr-1 -mt-1 flex min-h-12 min-w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-xs font-semibold text-ambar active:bg-zinc-200"><AlertTriangle size={20} />Problema</button>
-      </div>
-
-      {painel === 'impedimento' && (
-        <div className="flex flex-col gap-2 px-3 pb-3">
-          <p className="text-sm font-semibold">O que impediu a entrega?</p>
-          <button disabled={ocupado} onClick={() => enviar({ tipo: 'np', id: p.id })} className={opcao}>{IMPEDIMENTOS.NP}</button>
-          <button disabled={ocupado} onClick={() => enviar({ tipo: 'indisponivel', id: p.id, motivo: IMPEDIMENTOS.ESTOQUE }, 'sem estoque')} className={opcao}>{IMPEDIMENTOS.ESTOQUE}</button>
-          <button disabled={ocupado} onClick={() => enviar({ tipo: 'indisponivel', id: p.id, motivo: IMPEDIMENTOS.NAO_ATENDEU }, 'não atendeu')} className={opcao}>{IMPEDIMENTOS.NAO_ATENDEU}</button>
-        </div>
-      )}
-      {painel === 'parcial' && <Parcial p={p} enviar={enviar} ocupado={ocupado} fechar={() => setPainel(null)} />}
-      {painel === 'frigobar' && <Frigobar p={p} enviar={enviar} ocupado={ocupado} fechar={() => setPainel(null)} />}
-
-      {painel !== 'parcial' && painel !== 'frigobar' && (
-        <div className="flex">
-          <button onClick={principal} disabled={ocupado}
-            className={`flex-1 py-4 text-lg font-bold tracking-wide text-fundo disabled:opacity-50 ${p.status === 'EM_ROTA' && !conf ? 'rounded-bl-xl bg-green-700 active:bg-green-900' : 'rounded-b-xl bg-tinta active:bg-zinc-700'}`}>
-            {p.status === 'AGUARDANDO' ? 'ASSUMIR' : conf ? 'CONFERIR' : 'ENTREGUE'}
-          </button>
-          {p.status === 'EM_ROTA' && !conf && (
-            <button onClick={() => alternar('parcial')} disabled={ocupado}
-              className="flex items-center gap-1 rounded-br-xl border-l border-green-900 bg-green-800 px-4 text-sm font-semibold text-fundo active:bg-green-900 disabled:opacity-50">
-              <Pencil size={16} />Parcial
-            </button>
-          )}
-        </div>
-      )}
-    </li>
-  );
-}
-
-// Ajuste na porta: o que foi realmente entregue + motivo.
-type PainelProps = { p: Pedido; enviar: Enviar; ocupado: boolean; fechar: () => void };
-function Parcial({ p, enviar, ocupado, fechar }: PainelProps) {
-  const { catalogo } = useStore();
-  const [tentou, setTentou] = useState(false);
-  const [entregues, setEntregues] = useState<Qtds>(Object.fromEntries(Object.entries(p.itens).filter(([n]) => n !== CONFERENCIA)));
-  const [motivo, setMotivo] = useState('');
-  const faltaMotivo = tentou && !motivo.trim();
-  const outros = [...catalogo.ENXOVAL, ...catalogo.COPA].filter((i) => !(i in p.itens));
-  return (
-    <div className="flex flex-col gap-2 px-3 pb-3">
-      <p className="text-sm font-semibold">Quanto foi entregue?</p>
-      <Chips itens={Object.keys(p.itens).filter((n) => n !== CONFERENCIA)} valor={entregues} mudar={setEntregues} />
-      <details>
-        <summary className="cursor-pointer py-3 text-sm text-zinc-600">Trocou por outro item?</summary>
-        <Chips itens={outros} valor={entregues} mudar={setEntregues} />
-      </details>
-      <label className="flex flex-col gap-1 text-sm font-semibold">Por que mudou?
-        <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: só tinha 2" aria-invalid={faltaMotivo}
-          className={`${campo} min-h-12 text-base font-normal`} />
-      </label>
-      {faltaMotivo && <p role="alert" className="flex items-center gap-1.5 text-sm font-semibold text-sangue"><CircleAlert size={16} />Escreva o motivo para a recepção</p>}
-      <div className="flex gap-2">
-        <button onClick={fechar} className={`${botao} min-h-12`}>Cancelar</button>
-        <button disabled={ocupado} onClick={() => (motivo.trim() ? enviar({ tipo: 'parcial', id: p.id, entregues, motivo: motivo.trim() }, 'entrega parcial') : setTentou(true))}
-          className={`${botaoForte} min-h-12 flex-1`}>Confirmar entrega</button>
-      </div>
-    </div>
-  );
-}
-
-function Frigobar({ p, enviar, ocupado, fechar }: PainelProps) {
-  const { catalogo } = useStore();
-  const [consumo, setConsumo] = useState<Qtds>({});
-  return (
-    <div className="flex flex-col gap-2 px-3 pb-3">
-      <p className="text-sm font-semibold">Toque no que foi consumido:</p>
-      <Chips itens={catalogo.FRIGOBAR} valor={consumo} mudar={setConsumo} grande />
-      <div className="flex gap-2">
-        <button onClick={fechar} className={`${botao} min-h-14`}>Voltar</button>
-        <button disabled={ocupado} onClick={() => enviar({ tipo: 'conferir', id: p.id, consumo }, 'frigobar enviado')} className={`${botaoForte} min-h-14 flex-1 text-lg`}>
-          {Object.keys(consumo).length ? 'ENVIAR CONSUMO' : 'NADA CONSUMIDO'}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -250,22 +137,12 @@ function Registro({ fechar }: { fechar: () => void }) {
         <input value={local} onChange={(e) => setLocal(e.target.value)} placeholder="1527 ou Copa Baby" autoComplete="off" autoFocus
           aria-invalid={tentou && !local.trim()} className={`${campo} min-h-14 text-2xl font-bold tabular-nums placeholder:font-normal`} />
       </label>
-      <Chips itens={[...catalogo.ENXOVAL, ...catalogo.COPA]} valor={itens} mudar={setItens} />
+      <Chips itens={entregaveis(catalogo)} valor={itens} mudar={setItens} />
       <label className="flex flex-col gap-1 text-sm font-semibold">Observação (opcional)
         <input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Ex.: repus fraldas" autoComplete="off" className={`${campo} min-h-12 text-base font-normal`} />
       </label>
       {tentou && falta && <p role="alert" className="flex items-center gap-1.5 text-sm font-semibold text-sangue"><CircleAlert size={16} />{falta}</p>}
       <button disabled={enviando} className={`${botaoForte} min-h-14 shrink-0 text-lg`}>{enviando ? 'Registrando…' : 'Registrar'}</button>
     </form>
-  );
-}
-
-function Toast({ feito: { pedido, texto }, fechar }: { feito: Feito; fechar: () => void }) {
-  const { d } = useStore();
-  return (
-    <div role="status" className="absolute inset-x-3 bottom-20 flex items-center justify-between gap-2 rounded-xl bg-tinta py-1 pl-4 pr-1 text-fundo">
-      <span>UH <b className="tabular-nums">{pedido.uh}</b>: {texto}</span>
-      <button onClick={() => { d({ tipo: 'desfazer', id: pedido.id }); fechar(); }} className="min-h-11 rounded-lg px-3 font-bold underline underline-offset-4 active:bg-zinc-700 focus-visible:-outline-offset-4 focus-visible:outline-fundo">Desfazer</button>
-    </div>
   );
 }

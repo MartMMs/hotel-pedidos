@@ -17,6 +17,7 @@ export function Login({ entrar }: { entrar: (u: Usuario) => void }) {
     try {
       const r = await api<{ token: string; usuario: Usuario }>('/login', { login, senha });
       localStorage.setItem('token', r.token);
+      localStorage.setItem('usuario', JSON.stringify(r.usuario));
       entrar(r.usuario);
     } catch (e) { setErro((e as Error).message); setEnviando(false); }
   }

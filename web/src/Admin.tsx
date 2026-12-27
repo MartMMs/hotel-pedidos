@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { api, type Papel } from './api';
-import { useStore, type Catalogo, type Qtds } from './store';
-import { Aviso, botao, botaoForte, campo, type Msg } from './ui';
+import { CardapioAdmin } from './Cardapio';
+import { entregaveis, useStore, type Catalogo } from './store';
+import { Aviso, botao, botaoForte, campo, CampoNumero, type Msg } from './ui';
 
 type Linha = { id: number; nome: string; login: string; papel: Papel; ativo: boolean; trocarSenha: boolean };
-const PAPEL: Record<Papel, string> = { ADMIN: 'Administrador', RECEPCAO: 'Recepção', OPERADOR: 'Operador', LAVANDERIA: 'Lavanderia' };
+const PAPEL: Record<Papel, string> = { ADMIN: 'Administrador', RECEPCAO: 'Recepção', OPERADOR: 'Operador', LAVANDERIA: 'Lavanderia', ROOM_SERVICE: 'Room Service' };
 
 export function Admin({ meuId }: { meuId: number }) {
   const [lista, setLista] = useState<Linha[]>([]);
@@ -80,48 +81,42 @@ export function Admin({ meuId }: { meuId: number }) {
 
       <Itens />
       <Limites />
+      <CardapioAdmin />
     </div>
   );
 }
 
-// Limite por item, por UH, por dia. Vazio = sem limite. Salva ao sair do campo.
+// Limite por item, por UH, por dia. Vazio = sem limite.
 function Limites() {
-  const { catalogo } = useStore();
-  const [limites, setLimites] = useState<Qtds>({});
-  const [msg, setMsg] = useState<Msg>(null);
-  const carregar = () => api<Qtds>('/limites').then(setLimites).catch((e) => setMsg({ texto: e.message, erro: true }));
-  useEffect(() => { carregar(); }, []);
+  const { catalogo, limites } = useStore();
+  const [msg, setMsg] = useState<Msg & { item: string } | null>(null);
 
   async function salvar(item: string, texto: string) {
-    const limite = texto.trim() === '' ? null : Number(texto);
-    if (limite === (limites[item] ?? null)) return;
-    try {
-      await api('/limites', { item, limite });
-      setMsg({ texto: limite === null ? `Salvo. ${item}: sem limite` : `Salvo. ${item}: máximo ${limite} por dia` });
-    } catch (e) { setMsg({ texto: (e as Error).message, erro: true }); }
-    carregar();
+    const limite = texto === '' ? null : Number(texto);
+    try { await api('/limites', { item, limite }); setMsg({ item, texto: limite === null ? 'Salvo: sem limite' : `Salvo: máximo ${limite}` }); return true; }
+    catch (e) { setMsg({ item, texto: `Não salvo. ${(e as Error).message}`, erro: true }); return false; }
   }
 
   return (
     <section>
       <h2 className="font-bold">Limite por UH por dia</h2>
-      <p className="text-sm text-zinc-600">Deixe vazio para não ter limite. Salva sozinho ao sair do campo.</p>
-      <Aviso msg={msg} />
+      <p className="text-sm text-zinc-600">Deixe vazio para não ter limite. Salva sozinho: espere aparecer “Salvo”.</p>
       <div className="mt-2 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-        {[...catalogo.ENXOVAL, ...catalogo.COPA].map((i) => (
-          <label key={`${i}-${limites[i] ?? ''}`} className="flex items-center justify-between gap-2 rounded-lg bg-superficie py-1.5 pl-3 pr-1.5 text-sm font-medium">
-            <span className="min-w-0 break-words">{i}</span>
-            <input type="number" inputMode="numeric" min={1} max={50} defaultValue={limites[i] ?? ''} onBlur={(e) => salvar(i, e.target.value)}
-              className={`${campo} w-16 shrink-0 text-right text-base tabular-nums`} />
-          </label>
+        {entregaveis(catalogo).map((i) => (
+          <div key={i} className="flex items-center justify-between gap-2 rounded-lg bg-superficie py-1.5 pl-3 pr-1.5 text-sm font-medium">
+            <div className="min-w-0 break-words">{i}<Aviso msg={msg?.item === i ? msg : null} junto /></div>
+            <CampoNumero valor={limites[i] ?? null} salvar={(t) => salvar(i, t)} min={1} max={50} aria-label={`${i}: limite por dia`} className="shrink-0" />
+          </div>
         ))}
       </div>
     </section>
   );
 }
 
-const GRUPOS: { id: keyof Catalogo; nome: string }[] = [
+type Grupo = Exclude<keyof Catalogo, 'CARDAPIO'>;
+const GRUPOS: { id: Grupo; nome: string }[] = [
   { id: 'ENXOVAL', nome: 'Enxoval / Quarto' },
+  { id: 'EMPRESTIMO', nome: 'Kit Bebê / Empréstimo (precisa devolver)' },
   { id: 'COPA', nome: 'Frigobar / Copa (pedido)' },
   { id: 'FRIGOBAR', nome: 'Conferência de frigobar (consumo)' },
 ];
@@ -130,10 +125,10 @@ const GRUPOS: { id: keyof Catalogo; nome: string }[] = [
 function Itens() {
   const { catalogo } = useStore();
   const [nome, setNome] = useState('');
-  const [grupo, setGrupo] = useState<keyof Catalogo>('ENXOVAL');
+  const [grupo, setGrupo] = useState<Grupo>('ENXOVAL');
   const [msg, setMsg] = useState<Msg>(null);
 
-  async function salvar(item: string, g: keyof Catalogo, ativo: boolean) {
+  async function salvar(item: string, g: Grupo, ativo: boolean) {
     try {
       await api('/itens', { nome: item, grupo: g, ativo });
       setMsg({ texto: ativo ? `${item} adicionado` : `${item} removido das telas` });
@@ -149,7 +144,7 @@ function Itens() {
           <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={40} placeholder="Ex.: Roupão" autoComplete="off" required className={`${campo} text-base`} />
         </label>
         <label className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-sm font-medium">Onde aparece
-          <select value={grupo} onChange={(e) => setGrupo(e.target.value as keyof Catalogo)} className={`${campo} w-full text-base`}>
+          <select value={grupo} onChange={(e) => setGrupo(e.target.value as Grupo)} className={`${campo} w-full text-base`}>
             {GRUPOS.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
           </select>
         </label>

@@ -7,7 +7,6 @@ services:
       POSTGRES_DB: hotel
     ports: ["127.0.0.1:5434:5432"] # só este computador; os celulares falam com o servidor
     volumes:
-      - dados:/var/lib/postgresql/data
-      - ./db:/docker-entrypoint-initdb.d:ro
+      - dados:/var/lib/postgresql/data # quem cria as tabelas é o servidor, ao ligar
 volumes:
   dados:

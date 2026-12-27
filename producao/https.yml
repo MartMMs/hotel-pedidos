@@ -1,0 +1,6 @@
+# Entra sozinho pelo ./instalar.sh quando houver certificado em certificado/
+services:
+  app:
+    environment: { CERTIFICADO: /certificado }
+    volumes: ["./certificado:/certificado:ro"]
+    ports: ["${PORTA_HTTPS:-443}:3443"]

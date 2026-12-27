@@ -3,3 +3,4 @@ dist/
 .env*
 backups/
 *.mp4
+pedidos-hotel.tar.gz

@@ -8,10 +8,14 @@ const VISIVEIS = 3;
 
 // O navegador só libera som depois de um toque na página; por isso o aviso "Som desligado".
 const audio = new AudioContext();
-const ligar = () => { audio.resume().catch(() => {}); };
-for (const e of ['pointerdown', 'keydown']) window.addEventListener(e, ligar);
+// iPhone: sem isto, a chave de silencioso ao lado do aparelho cala o alerta.
+try { (navigator as { audioSession?: { type: string } }).audioSession!.type = 'playback'; } catch { /* só o Safari tem */ }
+export const ligarSom = () => audio.resume().catch(() => {});
+// O Safari só aceita o fim do toque (click); ao voltar de uma ligação ou da tela bloqueada, precisa religar.
+for (const e of ['pointerdown', 'click', 'keydown']) window.addEventListener(e, ligarSom);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ligarSom(); });
 
-function tocar() {
+export function tocar() {
   navigator.vibrate?.([300, 150, 300]); // o iPhone não tem vibração no navegador
   if (audio.state !== 'running') return;
   [880, 1175, 880, 1175].forEach((nota, i) => {
@@ -36,7 +40,7 @@ export function Alertas({ tela }: { tela: Tela }) {
   useEffect(() => {
     const mudou = () => setSom(audio.state === 'running');
     audio.addEventListener('statechange', mudou);
-    ligar();
+    ligarSom();
     return () => audio.removeEventListener('statechange', mudou);
   }, []);
 
@@ -83,7 +87,7 @@ export function Alertas({ tela }: { tela: Tela }) {
         </div>
       )}
       {!som && (
-        <button onClick={ligar} className="flex min-h-11 items-center gap-2 self-start rounded-lg border border-sangue bg-fundo px-4 text-sm font-semibold text-sangue shadow-lg"><VolumeX size={18} />Som desligado. Toque para ligar</button>
+        <button onClick={ligarSom} className="flex min-h-11 items-center gap-2 self-start rounded-lg border border-sangue bg-fundo px-4 text-sm font-semibold text-sangue shadow-lg"><VolumeX size={18} />Som desligado. Toque para ligar</button>
       )}
     </>
   );

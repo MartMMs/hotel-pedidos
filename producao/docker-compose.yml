@@ -1,0 +1,38 @@
+# Computador do hotel. Quem cria o .env e liga tudo é o ./instalar.sh
+name: pedidos-hotel
+x-comum: &comum
+  restart: unless-stopped # volta sozinho se cair ou se o computador reiniciar
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  db: # sem porta aberta: só o app e o backup alcançam
+    <<: *comum
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: hotel, POSTGRES_PASSWORD: "${SENHA_BANCO:?rode ./instalar.sh}", POSTGRES_DB: hotel }
+    volumes: ["dados:/var/lib/postgresql/data"]
+    healthcheck: { test: pg_isready -h 127.0.0.1 -U hotel, interval: 5s, retries: 12 }
+
+  app:
+    <<: *comum
+    image: node:24-alpine
+    init: true
+    user: "${DONO:?rode ./instalar.sh}"
+    command: node /app/server/server.ts
+    environment: { DATABASE_URL: "postgres://hotel:${SENHA_BANCO}@db:5432/hotel", PORT: "3000" }
+    volumes: ["./server:/app/server:ro", "./db:/app/db:ro", "./web:/app/web:ro"]
+    ports: ["${PORTA:-3000}:3000"]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck: { test: wget -qO /dev/null http://127.0.0.1:3000/health, interval: 10s, timeout: 5s, retries: 6 }
+
+  backup:
+    <<: *comum
+    image: postgres:16-alpine
+    init: true
+    user: "${DONO}"
+    entrypoint: [sh, /backup.sh]
+    environment: { PGHOST: db, PGUSER: hotel, PGPASSWORD: "${SENHA_BANCO}", TZ: America/Sao_Paulo }
+    volumes: ["./backup.sh:/backup.sh:ro", "./backups:/backups"]
+    depends_on: { db: { condition: service_healthy } }
+
+volumes:
+  dados:
