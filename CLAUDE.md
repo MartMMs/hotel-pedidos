@@ -7,7 +7,7 @@ PWA de pedidos internos do hotel entre recepção, governança (operador) e lava
 - `server/server.ts`: Express 5 + `pg` (SQL direto, sem ORM). Login, usuários, pedidos, limites, itens, rouparia e tempo real (SSE em `/api/eventos`). Também serve `web/dist`.
 - `server/regras.ts`: regras puras, sem banco: quem pode fazer o quê e transições de status. Regra nova entra aqui, com teste em `regras.test.ts`.
 - `db/*.sql`: esquema e dados iniciais, em ordem numérica.
-- `web/src/`: React 19 + Vite + Tailwind 4. Uma tela por papel (`Recepcao`, `Operador`, `Lavanderia`, `Admin`); estado e chamadas em `store.tsx` e `api.ts`; cores em `index.css`.
+- `web/src/`: React 19 + Vite + Tailwind 4. Uma tela por papel (`Recepcao`, `Operador`, `Lavanderia`, `Admin`); estado e chamadas em `store.tsx` e `api.ts`; botão, campo e aviso comuns em `ui.tsx`; quem é chamado e por quê em `avisos.ts` (testado em `server/avisos.test.ts`), som e faixa em `Alertas.tsx`; cores em `index.css`.
 
 O Node roda os `.ts` do servidor direto, sem compilar: usar só tipos apagáveis (nada de `enum` ou parâmetro-propriedade) e importar com a extensão `.ts`.
 
@@ -53,6 +53,7 @@ Mudança de esquema: criar um `db/NN_nome.sql` novo. O Docker só roda essa past
 ## Limites conhecidos
 
 - SSE e bloqueio de login ficam em memória: só funciona com 1 instância do servidor.
+- Alerta sonoro só toca com o sistema aberto e a tela acesa. Avisar com o celular bloqueado exige HTTPS (notificação push).
 - Sem HTTPS: senha e token passam abertos na rede local.
 
 ## Pendências

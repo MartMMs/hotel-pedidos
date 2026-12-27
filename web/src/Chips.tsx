@@ -7,7 +7,7 @@ export function Chips({ itens, valor, mudar, grande }: { itens: string[]; valor:
     const { [i]: atual = 0, ...resto } = valor;
     mudar(atual + n > 0 ? { ...resto, [i]: atual + n } : resto);
   };
-  const tam = grande ? 'px-4 py-3 text-base' : 'px-3 py-2.5 text-sm';
+  const tam = grande ? 'min-h-12 px-4 text-base' : 'min-h-11 px-3 text-sm';
   return (
     <div className="flex flex-wrap gap-2">
       {itens.map((i) => {
@@ -15,12 +15,12 @@ export function Chips({ itens, valor, mudar, grande }: { itens: string[]; valor:
         return (
           <span key={i} className="inline-flex">
             <button type="button" onClick={() => somar(i, 1)}
-              className={`${tam} font-semibold ${q ? 'rounded-l-lg bg-tinta text-fundo' : 'rounded-lg bg-superficie hover:bg-zinc-200'}`}>
+              className={`${tam} font-semibold ${q ? 'rounded-l-lg bg-tinta text-fundo' : 'rounded-lg border border-zinc-300 bg-fundo hover:border-tinta active:bg-zinc-200'}`}>
               {i}{q ? <span className="ml-2 rounded bg-fundo px-1.5 text-tinta tabular-nums">{q}</span> : null}
             </button>
             {q ? (
               <button type="button" onClick={() => somar(i, -1)} aria-label={`Tirar 1 ${i}`}
-                className="rounded-r-lg border-l border-zinc-600 bg-tinta px-2 text-fundo">
+                className="grid w-11 place-items-center rounded-r-lg border-l border-zinc-600 bg-tinta text-fundo active:bg-zinc-700">
                 <Minus size={16} />
               </button>
             ) : null}

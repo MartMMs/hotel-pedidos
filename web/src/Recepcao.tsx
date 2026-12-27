@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, ClipboardCopy, Minus, Plus } from 'lucide-react';
-import { CONFERENCIA, atencao, descrever, haQuanto, urgente, useStore, type Pedido, type Qtds } from './store';
+import { Ban, Bell, Check, CircleAlert, ClipboardCheck, ClipboardCopy, Clock, Footprints, Lock, Minus, Plus, Undo2, type LucideIcon } from 'lucide-react';
+import { CONFERENCIA, atencao, descrever, haQuanto, nomeAndar, urgente, useStore, type Pedido, type Qtds } from './store';
+import { botao, campo } from './ui';
 
 const DESFAZER_MS = 4000;
 const ponteiroFino = () => window.matchMedia('(pointer: fine)').matches;
-const botao = 'flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-fundo px-3 text-sm font-semibold hover:border-tinta hover:bg-zinc-100 active:bg-zinc-200';
+
+const emAberto = (p: Pedido) => p.status === 'AGUARDANDO' || p.status === 'EM_ROTA';
+const atrasado = (p: Pedido, agora: number) => emAberto(p) && urgente(p, agora);
+// Só fica "com a governança" o que está andando no prazo; o resto espera algo da recepção.
+const precisaDeVoce = (p: Pedido, agora: number) => !emAberto(p) || atrasado(p, agora);
 
 type Filtro = 'todos' | 'pendentes' | 'consumo';
 const FILTROS: Record<Filtro, { nome: string; vale: (p: Pedido) => boolean }> = {
@@ -15,7 +20,7 @@ const FILTROS: Record<Filtro, { nome: string; vale: (p: Pedido) => boolean }> = 
 };
 
 export function Recepcao() {
-  const { pedidos, online, d } = useStore();
+  const { pedidos, online, agora, d } = useStore();
   const [aba, setAba] = useState<'lancamento' | 'fila'>('lancamento');
   const [filtro, setFiltro] = useState<Filtro>('todos');
   // "Ciente" some da tela na hora, mas só vai ao servidor depois do prazo de desfazer.
@@ -38,13 +43,18 @@ export function Recepcao() {
 
   const fila = pedidos
     .filter((p) => !p.arquivado && (p.status !== 'ENTREGUE' || p.porOperador) && !baixas.some((b) => b.id === p.id))
-    .sort((a, b) => Number(b.status === 'BLOQUEADO_NP') - Number(a.status === 'BLOQUEADO_NP') || a.criadoEm - b.criadoEm);
+    .sort((a, b) => Number(b.status === 'BLOQUEADO_NP') - Number(a.status === 'BLOQUEADO_NP') || Number(atrasado(b, agora)) - Number(atrasado(a, agora)) || a.criadoEm - b.criadoEm);
   const visiveis = fila.filter(FILTROS[filtro].vale);
+  const paraVoce = fila.filter((p) => precisaDeVoce(p, agora)).length;
+  const grupos = [
+    { nome: 'Precisa de você', lista: visiveis.filter((p) => precisaDeVoce(p, agora)), vazio: 'Nada esperando por você.' },
+    { nome: 'Com a governança', lista: visiveis.filter((p) => !precisaDeVoce(p, agora)), vazio: 'Nenhum pedido em andamento.' },
+  ];
   const trocarAba = (a: typeof aba) => { setAba(a); window.scrollTo(0, 0); };
   const desfaziveis = baixas.filter((b) => !b.enviada);
 
   return (
-    <div className="flex flex-col lg:h-[calc(100dvh-45px)]">
+    <div className="flex flex-col lg:h-[calc(100dvh-3.5rem)]">
       <header className="sticky top-0 z-20 border-b border-zinc-200 bg-fundo lg:static">
         <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1.5 lg:px-6">
           <h1 className="font-bold">Recepção</h1>
@@ -62,9 +72,12 @@ export function Recepcao() {
           </div>
         </div>
         <div className="grid grid-cols-2 border-t border-zinc-200 lg:hidden">
-          {([['lancamento', 'Lançamento'], ['fila', `Fila ao Vivo (${fila.length})`]] as const).map(([a, nome]) => (
+          {([['lancamento', 'Lançamento'], ['fila', `Fila (${fila.length})`]] as const).map(([a, nome]) => (
             <button key={a} onClick={() => trocarAba(a)} aria-pressed={aba === a}
-              className={`min-h-12 border-b-2 font-semibold ${aba === a ? 'border-tinta' : 'border-transparent text-zinc-500'}`}>{nome}</button>
+              className={`flex min-h-12 items-center justify-center gap-2 border-b-2 font-semibold ${aba === a ? 'border-tinta' : 'border-transparent text-zinc-500'}`}>
+              {nome}
+              {a === 'fila' && paraVoce > 0 && <span className="whitespace-nowrap rounded-full bg-tinta px-2 text-xs leading-5 text-fundo">{paraVoce} p/ você</span>}
+            </button>
           ))}
         </div>
       </header>
@@ -75,11 +88,18 @@ export function Recepcao() {
           <Lancamento />
         </div>
         <section className={`p-4 lg:block lg:overflow-y-auto lg:p-6 ${desfaziveis.length ? 'pb-24 lg:pb-24' : ''} ${aba === 'fila' ? '' : 'hidden'}`}>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">Fila ao vivo ({visiveis.length})</h2>
-          <ul className="flex flex-col gap-2">
-            {visiveis.map((p) => <CardRecepcao key={p.id} p={p} ciente={() => ciente(p)} />)}
-          </ul>
-          {!visiveis.length && <p className="py-10 text-center text-zinc-500">{filtro === 'todos' ? 'Nenhum pedido na fila' : 'Nenhum pedido neste filtro'}</p>}
+          {grupos.map(({ nome, lista, vazio }) => (lista.length || filtro === 'todos') ? (
+            <div key={nome} className="mb-6">
+              <h2 className="mb-2 font-bold">{nome} <span className="font-normal tabular-nums text-zinc-500">({lista.length})</span></h2>
+              <ul className="flex flex-col gap-2">
+                {lista.map((p) => <CardRecepcao key={p.id} p={p} ciente={() => ciente(p)} />)}
+              </ul>
+              {!lista.length && <p className="rounded-lg border border-dashed border-zinc-300 px-4 py-3 text-sm text-zinc-600">{vazio}</p>}
+            </div>
+          ) : null)}
+          {!visiveis.length && filtro !== 'todos' && (
+            <p className="py-10 text-center text-zinc-600">Nenhum pedido neste filtro. <button onClick={() => setFiltro('todos')} className="min-h-11 font-semibold text-tinta underline underline-offset-4">Ver todos</button></p>
+          )}
           {filtro === 'todos' && <EntreguesHoje />}
         </section>
       </div>
@@ -102,6 +122,8 @@ function Lancamento() {
   const [qtds, setQtds] = useState<Qtds>({});
   const [obs, setObs] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [tentou, setTentou] = useState(false); // só cobra o que falta depois do primeiro envio
+  const [lancada, setLancada] = useState('');
   const uhRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -115,18 +137,26 @@ function Lancamento() {
   });
   const total = Object.values(qtds).reduce((s, n) => s + n, 0);
   const soObs = !total && !!obs.trim(); // ex.: "vazamento no banheiro"
-  const valido = uh.length === 4 && (total > 0 || soObs) && !enviando;
+  const faltaUh = uh.length !== 4, faltaItem = !total && !soObs;
+  const vazio = !uh && faltaItem;
 
-  function limpar() { setUh(''); setQtds({}); setObs(''); }
+  function limpar() { setUh(''); setQtds({}); setObs(''); setTentou(false); setLancada(''); }
 
   async function lancar(e: React.FormEvent) {
     e.preventDefault();
-    if (!valido) return;
+    if (enviando) return;
+    if (faltaUh || faltaItem) {
+      setTentou(true);
+      setLancada('');
+      if (faltaUh) uhRef.current?.focus();
+      return;
+    }
     setEnviando(true);
     const ok = await d({ tipo: 'lancar', uh, itens: qtds, obs: obs.trim() });
     setEnviando(false);
     if (!ok) return;
     limpar();
+    setLancada(uh);
     // No tablet, focar a UH abriria o teclado virtual sozinho.
     if (ponteiroFino()) uhRef.current?.focus();
     else (document.activeElement as HTMLElement | null)?.blur();
@@ -143,7 +173,6 @@ function Lancamento() {
     return () => window.removeEventListener('keydown', tecla);
   }, []);
 
-  const campo = 'w-full rounded-lg border border-zinc-300 bg-fundo px-4 outline-none placeholder:text-zinc-400 focus:border-tinta focus:ring-1 focus:ring-tinta';
   const grade = (nomes: string[]) => (
     <div className="grid grid-cols-2 gap-2">
       {nomes.map((i) => {
@@ -169,7 +198,13 @@ function Lancamento() {
         <label htmlFor="uh" className="mb-1 block text-sm font-medium">UH</label>
         <input id="uh" ref={uhRef} autoFocus={ponteiroFino()} autoComplete="off" inputMode="numeric" pattern="[0-9]*" maxLength={4} value={uh} placeholder="0000"
           onChange={(e) => setUh(e.target.value.replace(/\D/g, ''))}
-          className={`${campo} py-2 text-4xl font-bold tabular-nums tracking-wider`} />
+          aria-invalid={tentou && faltaUh} aria-describedby="uh-ajuda"
+          className={`${campo} w-full py-2 text-4xl font-bold tabular-nums tracking-wider placeholder:font-normal ${tentou && faltaUh ? 'border-sangue ring-1 ring-sangue' : ''}`} />
+        {/* Prédio e andar por extenso: dá para notar um número trocado antes de lançar. */}
+        <p id="uh-ajuda" className={`mt-1 flex min-h-5 items-center gap-1.5 text-sm ${tentou && faltaUh ? 'font-semibold text-sangue' : 'text-zinc-600'}`}>
+          {tentou && faltaUh ? <><CircleAlert size={16} />Digite os 4 números da UH</>
+            : /^[12][1-6]\d\d$/.test(uh) ? nomeAndar(uh) : uh.length === 4 ? <span className="font-semibold text-ambar">Não existe esse prédio ou andar. Confira a UH</span> : '4 números'}
+        </p>
       </div>
       <fieldset>
         <legend className="mb-2 text-sm font-medium">Enxoval / Quarto</legend>
@@ -181,7 +216,7 @@ function Lancamento() {
       </fieldset>
       <div>
         <label htmlFor="obs" className="mb-1 block text-sm font-medium">Observação (opcional)</label>
-        <input id="obs" value={obs} onChange={(e) => setObs(e.target.value)} autoComplete="off" placeholder="Ex.: Sprite Zero se tiver" className={`${campo} py-3`} />
+        <input id="obs" value={obs} onChange={(e) => setObs(e.target.value)} autoComplete="off" placeholder="Ex.: Sprite Zero se tiver" className={`${campo} w-full py-3`} />
       </div>
 
       <div className="mt-auto flex flex-col gap-3 lg:sticky lg:-bottom-px lg:-mx-6 lg:border-t lg:border-zinc-200 lg:bg-zinc-50 lg:px-6 lg:py-4">
@@ -207,20 +242,31 @@ function Lancamento() {
             </ul>
           </section>
         )}
-        <button disabled={!valido} className="min-h-14 rounded-lg bg-tinta px-4 text-lg font-bold tabular-nums text-fundo hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-tinta">
-          Lançar para UH {uh || '—'} ({soObs ? 'só observação' : `${total} ${total === 1 ? 'item' : 'itens'}`}) <span aria-hidden>↵</span>
+        {/* Sempre montado: o leitor de tela só anuncia mudança em região que já existia. */}
+        <p role="status" className={`flex items-center gap-1.5 text-sm font-semibold empty:-mb-3 ${tentou ? 'text-sangue' : ''}`}>
+          {tentou && faltaItem ? <><CircleAlert size={16} className="shrink-0" />Escolha um item ou escreva uma observação</>
+            : lancada && vazio ? <><Check size={16} className="shrink-0" />Pedido da UH {lancada} lançado</> : null}
+        </p>
+        <button disabled={enviando} className="min-h-14 rounded-lg bg-tinta px-4 text-lg font-bold tabular-nums text-fundo hover:bg-zinc-800 active:bg-zinc-700 disabled:cursor-wait disabled:bg-zinc-600">
+          {enviando ? 'Lançando…' : vazio ? 'Lançar pedido' : `Lançar para UH ${uh || '—'} (${soObs ? 'só observação' : `${total} ${total === 1 ? 'item' : 'itens'}`})`} <span aria-hidden>↵</span>
         </button>
       </div>
     </form>
   );
 }
 
-const ROTULO: Record<Pedido['status'], string> = {
-  AGUARDANDO: 'Aguardando', EM_ROTA: 'Em Rota', BLOQUEADO_NP: 'Bloqueado NP', PARCIAL: 'Parcial',
-  INDISPONIVEL: 'Indisponível', ENTREGUE: 'Entregue', CONFERIDO: 'Frigobar conferido',
+// Ícone + texto: o status não depende só da cor.
+const neutro = 'border-zinc-300', forte = 'border-zinc-200 bg-zinc-200', alarme = 'border-sangue text-sangue';
+const SELO: Record<Pedido['status'], { nome: string; Icone: LucideIcon; cor: string }> = {
+  AGUARDANDO: { nome: 'Aguardando', Icone: Clock, cor: neutro },
+  EM_ROTA: { nome: 'Em Rota', Icone: Footprints, cor: forte },
+  BLOQUEADO_NP: { nome: 'Bloqueado NP', Icone: Lock, cor: alarme },
+  PARCIAL: { nome: 'Parcial', Icone: CircleAlert, cor: alarme },
+  INDISPONIVEL: { nome: 'Indisponível', Icone: Ban, cor: neutro },
+  ENTREGUE: { nome: 'Registrado no corredor', Icone: Check, cor: neutro }, // na fila, só entra ENTREGUE do corredor
+  CONFERIDO: { nome: 'Frigobar conferido', Icone: ClipboardCheck, cor: neutro },
 };
-// Status em que o operador terminou mas a recepção ainda precisa ver o retorno.
-const RETORNO: Pedido['status'][] = ['PARCIAL', 'INDISPONIVEL', 'CONFERIDO'];
+const selo = 'inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 text-xs font-semibold leading-5';
 
 // Na recepção os registros de corredor já aparecem na fila; no operador entram aqui também.
 export function EntreguesHoje({ comCorredor = false }: { comCorredor?: boolean }) {
@@ -260,11 +306,13 @@ function CardRecepcao({ p, ciente }: { p: Pedido; ciente: () => void }) {
   const { agora, d, catalogo } = useStore();
   const [addAberto, setAddAberto] = useState(false);
   const [copia, setCopia] = useState<'' | 'ok' | 'falhou'>('');
-  const aberto = p.status === 'AGUARDANDO' || p.status === 'EM_ROTA';
+  const aberto = emAberto(p);
   const np = p.status === 'BLOQUEADO_NP';
-  const retorno = RETORNO.includes(p.status) || p.porOperador;
-  const u = aberto && urgente(p, agora), a = aberto && atencao(p, agora);
+  const u = atrasado(p, agora), a = aberto && atencao(p, agora);
   const alerta = u || np || p.status === 'PARCIAL';
+  const { nome, Icone, cor } = SELO[p.status];
+  const [hora, passou] = haQuanto(p.criadoEm, agora).split(' · ');
+  const itens = descrever(p.itens);
 
   useEffect(() => {
     if (!copia) return;
@@ -275,37 +323,41 @@ function CardRecepcao({ p, ciente }: { p: Pedido; ciente: () => void }) {
   const copiarPMS = () => copiar(`UH ${p.uh} - Frigobar: ${descrever(p.consumo ?? {}) || 'sem consumo'}`)
     .then(() => setCopia('ok'), () => setCopia('falhou'));
 
+  function devolver() {
+    if (confirm(`Devolver a UH ${p.uh} à fila? Sai de ${p.operador} e toca para todos os operadores.`)) d({ tipo: 'devolver', id: p.id });
+  }
+
   return (
-    <li className={`rounded-lg border border-zinc-200 bg-fundo p-4 ${alerta ? 'border-l-4 border-l-sangue' : 'pl-[19px]'}`}>
+    <li className={`rounded-lg border border-zinc-200 bg-fundo py-3 pr-3 ${alerta ? 'border-l-4 border-l-sangue pl-3' : 'pl-[15px]'}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <span className="min-w-24 text-4xl font-bold tabular-nums">{p.uh}</span>
-        <div className="min-w-0 flex-1 basis-52">
-          <div className="font-semibold">{descrever(p.itens) || p.obs}</div>
-          {p.obs && descrever(p.itens) && <div className="text-sm text-zinc-500">{p.obs}</div>}
-          <div className="text-sm">
-            <span className={np || p.status === 'PARCIAL' ? 'font-bold text-sangue' : ''}>{p.porOperador ? 'Registrado no corredor' : ROTULO[p.status]}</span>
-            {p.operador && p.status !== 'AGUARDANDO' && ` · ${p.operador}`}
-            {p.motivo && ` · ${p.motivo}`}
-          </div>
-          <div className={`text-sm tabular-nums ${u ? 'font-bold text-sangue' : a ? 'font-bold' : 'text-zinc-500'}`}>
-            {haQuanto(p.criadoEm, agora)}{u && ' · Urgente'}
+        <div className="w-24 shrink-0 tabular-nums">
+          {/* Área comum (ex.: "Copa Baby") é texto e precisa caber na coluna da UH. */}
+          <div className={`break-words font-bold ${p.uh.length > 4 ? 'leading-tight' : 'text-3xl leading-none'}`}>{p.uh}</div>
+          <div className={`mt-1.5 whitespace-nowrap text-sm leading-none ${u ? 'font-bold text-sangue' : a ? 'font-bold' : 'text-zinc-600'}`}>{passou}</div>
+        </div>
+        <div className="min-w-0 flex-1 basis-44">
+          <div className="break-words font-semibold leading-snug">{itens || p.obs}</div>
+          {p.obs && itens && <div className="break-words text-sm text-zinc-600">{p.obs}</div>}
+          {p.status === 'PARCIAL' && p.entregues && <div className="text-sm">Entregue: <b>{descrever(p.entregues) || 'nada'}</b></div>}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-600">
+            {u && <span className={`${selo} border-sangue bg-sangue text-fundo`}><CircleAlert size={14} />Urgente</span>}
+            <span className={`${selo} ${cor} ${cor === alarme ? '' : 'text-tinta'}`}><Icone size={14} />{nome}</span>
+            <span>{[p.status !== 'AGUARDANDO' && p.operador, p.motivo, hora].filter(Boolean).join(' · ')}</span>
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {aberto && <>
+            {p.status === 'EM_ROTA' && <button onClick={devolver} aria-label={`Devolver a UH ${p.uh} à fila, está com ${p.operador}`} className={botao}><Undo2 size={16} />Devolver</button>}
             <button onClick={() => setAddAberto((v) => !v)} aria-expanded={addAberto} className={botao}><Plus size={16} />Item</button>
             <button onClick={() => d({ tipo: 'cobrar', id: p.id })} disabled={p.cobrado}
-              aria-label={`Hóspede da UH ${p.uh} cobrando`} title="Hóspede cobrando"
-              className={p.cobrado ? 'grid h-11 w-11 place-items-center rounded-lg bg-sangue text-fundo' : `${botao} w-11 px-0`}><Bell size={20} /></button>
+              aria-label={p.cobrado ? `Hóspede da UH ${p.uh} já cobrou` : `Marcar que o hóspede da UH ${p.uh} cobrou`}
+              className={p.cobrado ? 'flex min-h-11 items-center gap-1.5 px-3 text-sm font-semibold text-sangue' : botao}><Bell size={16} />{p.cobrado ? 'Cobrado' : 'Cobrar'}</button>
           </>}
           {np && <button onClick={() => d({ tipo: 'autorizar', id: p.id })} className="min-h-11 rounded-lg bg-tinta px-4 font-bold text-fundo hover:bg-zinc-800">Autorizar Entrada</button>}
-          {retorno && <button onClick={ciente} aria-label={`Ciente, tirar UH ${p.uh} da fila`} className={botao}><Check size={16} />Ciente</button>}
+          {!aberto && !np && <button onClick={ciente} aria-label={`Ciente, tirar UH ${p.uh} da fila`} className={botao}><Check size={16} />Ciente</button>}
         </div>
       </div>
 
-      {p.status === 'PARCIAL' && p.entregues && (
-        <p className="mt-3 rounded bg-superficie px-3 py-2 text-sm"><b>Entregue:</b> {descrever(p.entregues) || 'nada'} <span className="text-zinc-500">(pedido: {descrever(p.itens)})</span></p>
-      )}
       {p.status === 'CONFERIDO' && (
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-tinta py-1.5 pl-3 pr-1.5 text-fundo">
           <span className="min-w-0 flex-1 basis-40 font-semibold">Consumo: {descrever(p.consumo ?? {}) || 'nenhum'}</span>

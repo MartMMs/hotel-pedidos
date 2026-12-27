@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { api, type Papel } from './api';
 import { useStore, type Catalogo, type Qtds } from './store';
+import { Aviso, botao, botaoForte, campo, type Msg } from './ui';
 
 type Linha = { id: number; nome: string; login: string; papel: Papel; ativo: boolean; trocarSenha: boolean };
 const PAPEL: Record<Papel, string> = { ADMIN: 'Administrador', RECEPCAO: 'Recepção', OPERADOR: 'Operador', LAVANDERIA: 'Lavanderia' };
@@ -10,73 +12,74 @@ export function Admin({ meuId }: { meuId: number }) {
   const [nome, setNome] = useState('');
   const [login, setLogin] = useState('');
   const [papel, setPapel] = useState<Papel>('OPERADOR');
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState<Msg>(null);
 
-  const carregar = () => api<Linha[]>('/usuarios').then(setLista).catch((e) => setMsg(e.message));
+  const carregar = () => api<Linha[]>('/usuarios').then(setLista).catch((e) => setMsg({ texto: e.message, erro: true }));
   useEffect(() => { carregar(); }, []);
 
   async function criar(e: React.FormEvent) {
     e.preventDefault();
     try {
       await api('/usuarios', { nome, login, papel });
-      setMsg(`Usuário "${login}" criado. Senha inicial: @Mudar123 (troca obrigatória no primeiro acesso).`);
+      setMsg({ texto: `Usuário "${login}" criado. Senha inicial: @Mudar123 (troca obrigatória no primeiro acesso).` });
       setNome(''); setLogin('');
       carregar();
-    } catch (e) { setMsg((e as Error).message); }
+    } catch (e) { setMsg({ texto: (e as Error).message, erro: true }); }
   }
 
   async function acao(u: Linha, a: 'resetar' | 'desativar' | 'ativar') {
+    if (a === 'resetar' && !confirm(`Voltar a senha de ${u.nome} para a inicial? A pessoa sai do sistema na hora.`)) return;
     if (a === 'desativar' && !confirm(`Desativar ${u.nome}? A pessoa sai do sistema na hora.`)) return;
     try {
       await api(`/usuarios/${u.id}/${a}`, {});
-      setMsg(a === 'resetar' ? `Senha de ${u.nome} voltou para @Mudar123.` : '');
+      setMsg({ texto: a === 'resetar' ? `Senha de ${u.nome} voltou para @Mudar123.` : `${u.nome} ${a === 'ativar' ? 'reativado' : 'desativado'}` });
       carregar();
-    } catch (e) { setMsg((e as Error).message); }
+    } catch (e) { setMsg({ texto: (e as Error).message, erro: true }); }
   }
 
-  const campo = 'rounded-lg border-2 border-zinc-300 px-3 py-2.5 outline-none focus:border-tinta';
+  const rotulo = 'flex min-w-0 flex-1 basis-44 flex-col gap-1 text-sm font-medium';
   return (
-    <div className="mx-auto max-w-4xl p-6">
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">Novo usuário</h2>
-      <form onSubmit={criar} className="flex flex-wrap items-end gap-3 rounded-lg bg-superficie p-4">
-        <label className="flex flex-col text-sm font-medium">Nome<input value={nome} onChange={(e) => setNome(e.target.value)} className={campo} required /></label>
-        <label className="flex flex-col text-sm font-medium">Usuário (login)
-          <input value={login} onChange={(e) => setLogin(e.target.value.toLowerCase())} className={campo} autoCapitalize="none" placeholder="ex.: kayc" required />
-        </label>
-        <label className="flex flex-col text-sm font-medium">Papel
-          <select value={papel} onChange={(e) => setPapel(e.target.value as Papel)} className={campo}>
-            {Object.entries(PAPEL).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-          </select>
-        </label>
-        <button className="rounded-lg bg-tinta px-5 py-3 font-bold text-fundo">Criar</button>
-      </form>
-      {msg && <p role="status" className="mt-3 font-medium">{msg}</p>}
+    <div className="mx-auto flex max-w-4xl flex-col gap-8 p-4 sm:p-6">
+      <section>
+        <h2 className="mb-2 font-bold">Novo usuário</h2>
+        <form onSubmit={criar} className="flex flex-wrap items-end gap-3 rounded-lg bg-superficie p-4">
+          <label className={rotulo}>Nome<input value={nome} onChange={(e) => setNome(e.target.value)} className={`${campo} text-base`} autoComplete="off" required /></label>
+          <label className={rotulo}>Usuário (login)
+            <input value={login} onChange={(e) => setLogin(e.target.value.toLowerCase())} className={`${campo} text-base`} autoCapitalize="none" autoComplete="off" placeholder="ex.: kayc" required />
+          </label>
+          <label className={rotulo}>Papel
+            <select value={papel} onChange={(e) => setPapel(e.target.value as Papel)} className={`${campo} text-base`}>
+              {Object.entries(PAPEL).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+            </select>
+          </label>
+          <button className={`${botaoForte} flex-1 sm:flex-none`}>Criar</button>
+        </form>
+        <Aviso msg={msg} />
+      </section>
+
+      <section>
+        <h2 className="mb-2 font-bold">Usuários <span className="font-normal tabular-nums text-zinc-500">({lista.length})</span></h2>
+        <ul className="divide-y divide-zinc-200 border-y border-zinc-200">
+          {lista.map((u) => (
+            <li key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+              <div className="min-w-0 flex-1 basis-48">
+                <div className={`break-words font-semibold ${u.ativo ? '' : 'text-zinc-500'}`}>{u.nome}</div>
+                <div className="break-words text-sm text-zinc-600">{u.login} · {PAPEL[u.papel]}{u.id === meuId && ' · Você'}{!u.ativo && ' · Desativado'}</div>
+                {u.ativo && u.trocarSenha && <div className="text-sm font-semibold text-ambar">Ainda com a senha inicial</div>}
+              </div>
+              {u.id !== meuId && (
+                <div className="flex gap-2">
+                  {u.ativo && <button onClick={() => acao(u, 'resetar')} className={botao}>Resetar senha</button>}
+                  <button onClick={() => acao(u, u.ativo ? 'desativar' : 'ativar')} className={`${botao} ${u.ativo ? 'text-sangue' : ''}`}>{u.ativo ? 'Desativar' : 'Reativar'}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <Itens />
       <Limites />
-
-      <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-zinc-500">Usuários ({lista.length})</h2>
-      <table className="w-full text-left">
-        <thead className="text-sm text-zinc-500"><tr><th className="py-2">Nome</th><th>Login</th><th>Papel</th><th>Situação</th><th></th></tr></thead>
-        <tbody>
-          {lista.map((u) => (
-            <tr key={u.id} className={`border-t border-zinc-200 ${u.ativo ? '' : 'text-zinc-400'}`}>
-              <td className="py-3 font-semibold">{u.nome}</td>
-              <td>{u.login}</td>
-              <td>{PAPEL[u.papel]}</td>
-              <td className="text-sm">{!u.ativo ? 'Desativado' : u.trocarSenha ? <span className="text-ambar">Senha padrão</span> : 'Ativo'}</td>
-              <td className="space-x-2 text-right text-sm">
-                {u.id !== meuId && <>
-                  {u.ativo && <button onClick={() => acao(u, 'resetar')} className="rounded px-2 py-1 font-semibold hover:bg-superficie">Resetar senha</button>}
-                  <button onClick={() => acao(u, u.ativo ? 'desativar' : 'ativar')} className={`rounded px-2 py-1 font-semibold hover:bg-superficie ${u.ativo ? 'text-sangue' : ''}`}>
-                    {u.ativo ? 'Desativar' : 'Reativar'}
-                  </button>
-                </>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -85,8 +88,8 @@ export function Admin({ meuId }: { meuId: number }) {
 function Limites() {
   const { catalogo } = useStore();
   const [limites, setLimites] = useState<Qtds>({});
-  const [msg, setMsg] = useState('');
-  const carregar = () => api<Qtds>('/limites').then(setLimites).catch((e) => setMsg(e.message));
+  const [msg, setMsg] = useState<Msg>(null);
+  const carregar = () => api<Qtds>('/limites').then(setLimites).catch((e) => setMsg({ texto: e.message, erro: true }));
   useEffect(() => { carregar(); }, []);
 
   async function salvar(item: string, texto: string) {
@@ -94,26 +97,26 @@ function Limites() {
     if (limite === (limites[item] ?? null)) return;
     try {
       await api('/limites', { item, limite });
-      setMsg(limite === null ? `${item}: sem limite` : `${item}: máximo ${limite} por dia`);
-    } catch (e) { setMsg((e as Error).message); }
+      setMsg({ texto: limite === null ? `Salvo. ${item}: sem limite` : `Salvo. ${item}: máximo ${limite} por dia` });
+    } catch (e) { setMsg({ texto: (e as Error).message, erro: true }); }
     carregar();
   }
 
   return (
-    <>
-      <h2 className="mb-1 mt-8 text-sm font-semibold uppercase tracking-wide text-zinc-500">Limite por UH por dia</h2>
-      <p className="mb-3 text-sm text-zinc-500">Deixe vazio para não ter limite.</p>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <section>
+      <h2 className="font-bold">Limite por UH por dia</h2>
+      <p className="text-sm text-zinc-600">Deixe vazio para não ter limite. Salva sozinho ao sair do campo.</p>
+      <Aviso msg={msg} />
+      <div className="mt-2 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
         {[...catalogo.ENXOVAL, ...catalogo.COPA].map((i) => (
-          <label key={`${i}-${limites[i] ?? ''}`} className="flex items-center justify-between gap-2 rounded-lg bg-superficie px-3 py-2 text-sm font-medium">
-            {i}
-            <input type="number" min={1} max={50} defaultValue={limites[i] ?? ''} onBlur={(e) => salvar(i, e.target.value)}
-              className="w-16 rounded border-2 border-zinc-300 px-2 py-1 text-right tabular-nums outline-none focus:border-tinta" />
+          <label key={`${i}-${limites[i] ?? ''}`} className="flex items-center justify-between gap-2 rounded-lg bg-superficie py-1.5 pl-3 pr-1.5 text-sm font-medium">
+            <span className="min-w-0 break-words">{i}</span>
+            <input type="number" inputMode="numeric" min={1} max={50} defaultValue={limites[i] ?? ''} onBlur={(e) => salvar(i, e.target.value)}
+              className={`${campo} w-16 shrink-0 text-right text-base tabular-nums`} />
           </label>
         ))}
       </div>
-      {msg && <p role="status" className="mt-2 text-sm font-medium">{msg}</p>}
-    </>
+    </section>
   );
 }
 
@@ -128,46 +131,45 @@ function Itens() {
   const { catalogo } = useStore();
   const [nome, setNome] = useState('');
   const [grupo, setGrupo] = useState<keyof Catalogo>('ENXOVAL');
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState<Msg>(null);
 
   async function salvar(item: string, g: keyof Catalogo, ativo: boolean) {
     try {
       await api('/itens', { nome: item, grupo: g, ativo });
-      setMsg(ativo ? `${item} adicionado` : `${item} removido`);
+      setMsg({ texto: ativo ? `${item} adicionado` : `${item} removido das telas` });
       return true;
-    } catch (e) { setMsg((e as Error).message); return false; }
+    } catch (e) { setMsg({ texto: (e as Error).message, erro: true }); return false; }
   }
 
   return (
-    <>
-      <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-zinc-500">Itens</h2>
-      <form className="flex flex-wrap gap-2" onSubmit={async (e) => { e.preventDefault(); if (await salvar(nome.trim(), grupo, true)) setNome(''); }}>
-        <label className="sr-only" htmlFor="item-nome">Nome do item</label>
-        <input id="item-nome" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={40} placeholder="Ex.: Roupão" required
-          className="min-w-0 flex-1 rounded-lg border-2 border-zinc-300 px-3 py-2 outline-none focus:border-tinta" />
-        <label className="sr-only" htmlFor="item-grupo">Grupo</label>
-        <select id="item-grupo" value={grupo} onChange={(e) => setGrupo(e.target.value as keyof Catalogo)}
-          className="rounded-lg border-2 border-zinc-300 px-3 py-2 outline-none focus:border-tinta">
-          {GRUPOS.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
-        </select>
-        <button className="rounded-lg bg-tinta px-4 py-2 font-semibold text-fundo">Adicionar</button>
+    <section>
+      <h2 className="mb-2 font-bold">Itens</h2>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={async (e) => { e.preventDefault(); if (await salvar(nome.trim(), grupo, true)) setNome(''); }}>
+        <label className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-sm font-medium">Nome do item
+          <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={40} placeholder="Ex.: Roupão" autoComplete="off" required className={`${campo} text-base`} />
+        </label>
+        <label className="flex min-w-0 flex-1 basis-44 flex-col gap-1 text-sm font-medium">Onde aparece
+          <select value={grupo} onChange={(e) => setGrupo(e.target.value as keyof Catalogo)} className={`${campo} w-full text-base`}>
+            {GRUPOS.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
+          </select>
+        </label>
+        <button className={`${botaoForte} flex-1 sm:flex-none`}>Adicionar</button>
       </form>
-      {msg && <p role="status" className="mt-2 text-sm font-medium">{msg}</p>}
+      <Aviso msg={msg} />
       {GRUPOS.map((g) => (
         <div key={g.id} className="mt-4">
-          <p className="mb-1 text-sm text-zinc-500">{g.nome}</p>
-          <div className="flex flex-wrap gap-2">
+          <h3 className="mb-1 text-sm text-zinc-600">{g.nome}</h3>
+          <ul className="flex flex-wrap gap-2">
             {catalogo[g.id].map((i) => (
-              <span key={i} className="flex items-center gap-1 rounded-lg bg-superficie py-1 pl-3 pr-1 text-sm font-medium">
+              <li key={i} className="flex items-center rounded-lg bg-superficie pl-3 text-sm font-medium">
                 {i}
-                <button type="button" aria-label={`Remover ${i}`} title="Remover"
-                  onClick={() => confirm(`Remover "${i}" das telas?`) && salvar(i, g.id, false)}
-                  className="rounded px-2 py-0.5 text-zinc-500 hover:bg-zinc-200 hover:text-sangue">×</button>
-              </span>
+                <button type="button" aria-label={`Remover ${i}`} onClick={() => confirm(`Remover "${i}" das telas?`) && salvar(i, g.id, false)}
+                  className="grid h-11 w-11 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-200 hover:text-sangue"><X size={16} /></button>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       ))}
-    </>
+    </section>
   );
 }

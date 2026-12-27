@@ -2,6 +2,10 @@
 
 Substitui os pedidos do grupo de WhatsApp. A recepção lança a entrega; o operador toca **ASSUMIR** e depois **ENTREGUE** (ou Parcial, NP, Sem estoque, Não atendeu). Conferência de frigobar volta para a recepção com o consumo.
 
+**Devolver:** se quem assumiu não puder entregar, a recepção toca **Devolver** e o pedido volta para a fila, tocando para todos os operadores.
+
+**Alertas:** pedido novo, cobrança do hóspede, item a mais, entrada liberada, retorno para a recepção e atraso de 15 minutos tocam som (e vibram no Android) e repetem a cada 30 s até alguém tocar em "Entendi" ou cuidar do pedido. Só com o sistema aberto e a tela acesa.
+
 ## Rodar
 
 ```bash

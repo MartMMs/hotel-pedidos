@@ -21,7 +21,7 @@ export type Pedido = {
 };
 export type Usuario = { id: number; papel: Papel };
 export type Acao =
-  | { tipo: 'assumir' | 'entregar' | 'desfazer' | 'cobrar' | 'np' | 'autorizar' | 'arquivar' }
+  | { tipo: 'assumir' | 'entregar' | 'desfazer' | 'devolver' | 'cobrar' | 'np' | 'autorizar' | 'arquivar' }
   | { tipo: 'addItem'; item: string }
   | { tipo: 'indisponivel'; motivo: string }
   | { tipo: 'parcial'; entregues: Qtds; motivo: string }
@@ -84,6 +84,10 @@ export function aplicar(p: Pedido, a: Acao, u: Usuario, agora = new Date()): Par
       exige(meu && ['ENTREGUE', ...RETORNO].includes(p.status) && !p.porOperador, 'Nada para desfazer');
       exige(!!p.finalizadoEm && agora.getTime() - p.finalizadoEm.getTime() < DESFAZER_MS, 'Tempo para desfazer acabou');
       return { status: 'EM_ROTA', finalizadoEm: null, entregues: null, consumo: null, motivo: null };
+    case 'devolver': // quem assumiu foi embora ou não vai conseguir: outro operador pode pegar
+      exigePapel(recepcao(u));
+      exige(p.status === 'EM_ROTA', 'O pedido não está com nenhum operador');
+      return { status: 'AGUARDANDO', operadorId: null };
     case 'cobrar':
       exigePapel(recepcao(u));
       exige(ABERTOS.includes(p.status), 'Pedido já finalizado');

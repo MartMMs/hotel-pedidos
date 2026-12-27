@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, token, type Usuario } from './api';
+
+export { atencao, urgente } from './avisos';
 
 export const CONFERENCIA = 'Conferência Frigobar';
 // Itens vêm do servidor (o admin edita na tela Usuários).
@@ -16,19 +18,19 @@ export type Pedido = {
   criadoEm: number; finalizadoEm: number | null;
 };
 
-type Acao =
+export type Acao =
   | { tipo: 'lancar' | 'registrar'; uh: string; itens: Qtds; obs: string }
-  | { tipo: 'assumir' | 'entregar' | 'desfazer' | 'cobrar' | 'np' | 'autorizar' | 'arquivar'; id: number }
+  | { tipo: 'assumir' | 'entregar' | 'desfazer' | 'devolver' | 'cobrar' | 'np' | 'autorizar' | 'arquivar'; id: number }
   | { tipo: 'addItem'; id: number; item: string }
   | { tipo: 'indisponivel'; id: number; motivo: string }
   | { tipo: 'parcial'; id: number; entregues: Qtds; motivo: string }
   | { tipo: 'conferir'; id: number; consumo: Qtds };
 
-type Store = { estoque: Estoque[]; catalogo: Catalogo; limites: Qtds; pedidos: Pedido[]; agora: number; usuario: Usuario; d: (a: Acao) => Promise<boolean>; erro: string; online: boolean };
+type Store = { estoque: Estoque[]; catalogo: Catalogo; limites: Qtds; pedidos: Pedido[]; agora: number; usuario: Usuario; d: (a: Acao) => Promise<boolean>; erro: string; fecharErro: () => void; online: boolean };
 const Ctx = createContext<Store | null>(null);
 
 export function Provider({ usuario, children }: { usuario: Usuario; children: ReactNode }) {
-  const [pedidos, setPedidos] = useState<Pedido[]>([]);
+  const [pedidos, setPedidos] = useState<Pedido[] | null>(null);
   const [limites, setLimites] = useState<Qtds>({});
   const [estoque, setEstoque] = useState<Estoque[]>([]);
   const [catalogo, setCatalogo] = useState<Catalogo>({ ENXOVAL: [], COPA: [], FRIGOBAR: [] });
@@ -36,10 +38,17 @@ export function Provider({ usuario, children }: { usuario: Usuario; children: Re
   const [erro, setErro] = useState('');
   const [online, setOnline] = useState(true);
 
+  const pedida = useRef(0), mostrada = useRef(0);
+
   const carregar = useCallback(async () => {
+    const vez = ++pedida.current;
     const [lista, lim, cat, est] = await Promise.all([
       api<(Omit<Pedido, 'criadoEm' | 'finalizadoEm'> & { criadoEm: string; finalizadoEm: string | null })[]>('/pedidos'), api<Qtds>('/limites'), api<Catalogo>('/itens'), api<Estoque[]>('/estoque'),
-    ]);
+    ]).catch((e) => { if (vez > mostrada.current) setOnline(false); throw e; });
+    setOnline(true);
+    // Resposta atrasada não pode apagar da tela um pedido que chegou depois dela.
+    if (vez < mostrada.current) return;
+    mostrada.current = vez;
     setLimites(lim);
     setCatalogo(cat);
     setEstoque(est);
@@ -54,16 +63,16 @@ export function Provider({ usuario, children }: { usuario: Usuario; children: Re
     ev.onopen = () => { setOnline(true); carregar().catch(() => {}); };
     ev.onerror = () => setOnline(false);
     const i = setInterval(() => setAgora(Date.now()), 1000);
-    return () => { ev.close(); clearInterval(i); };
+    // Wi-Fi que cai sem avisar deixa o EventSource "aberto" e mudo: confere a cada 30 s e quando a tela volta a ser vista.
+    const c = setInterval(() => carregar().catch(() => {}), 30_000);
+    const voltou = () => { if (!document.hidden) carregar().catch(() => {}); };
+    document.addEventListener('visibilitychange', voltou);
+    return () => { ev.close(); clearInterval(i); clearInterval(c); document.removeEventListener('visibilitychange', voltou); };
   }, [carregar]);
 
-  useEffect(() => {
-    if (!erro) return;
-    const t = setTimeout(() => setErro(''), 5000);
-    return () => clearTimeout(t);
-  }, [erro]);
-
+  // O erro fica na tela até a pessoa fechar ou tentar de novo: recusa que some sozinha passa batida.
   async function d(a: Acao) {
+    setErro('');
     try {
       if (a.tipo === 'lancar' || a.tipo === 'registrar') {
         const { tipo, ...corpo } = a;
@@ -72,7 +81,8 @@ export function Provider({ usuario, children }: { usuario: Usuario; children: Re
         const { id, ...corpo } = a as Extract<Acao, { id: number }>;
         await api(`/pedidos/${id}/acao`, corpo);
       }
-      await carregar();
+      // Já gravou: falha ao atualizar a tela não pode virar erro, senão a pessoa lança de novo.
+      await carregar().catch(() => {});
       return true;
     } catch (e) {
       setErro((e as Error).message);
@@ -80,7 +90,10 @@ export function Provider({ usuario, children }: { usuario: Usuario; children: Re
     }
   }
 
-  return <Ctx.Provider value={{ estoque, catalogo, limites, pedidos, agora, usuario, d, erro, online }}>{children}</Ctx.Provider>;
+  // Sem a primeira carga não dá para dizer "nenhum pedido".
+  if (!pedidos) return <p role="status" className="p-6 text-center font-semibold">{online ? 'Carregando pedidos…' : 'Sem conexão com o servidor. Tentando de novo…'}</p>;
+
+  return <Ctx.Provider value={{ estoque, catalogo, limites, pedidos, agora, usuario, d, erro, fecharErro: () => setErro(''), online }}>{children}</Ctx.Provider>;
 }
 
 export const useStore = () => useContext(Ctx)!;
@@ -88,9 +101,6 @@ export const useStore = () => useContext(Ctx)!;
 // ---- regras de tela ----
 const MIN = 60_000;
 export const ehConferencia = (p: Pedido) => CONFERENCIA in p.itens;
-export const minutos = (p: Pedido, agora: number) => Math.floor((agora - p.criadoEm) / MIN);
-export const urgente = (p: Pedido, agora: number) => p.cobrado || minutos(p, agora) >= 15;
-export const atencao = (p: Pedido, agora: number) => !urgente(p, agora) && minutos(p, agora) >= 10;
 
 export function cronometro(p: Pedido, agora: number) {
   const s = Math.max(0, Math.floor((agora - p.criadoEm) / 1000));
@@ -109,8 +119,8 @@ export function haQuanto(quando: number, agora: number) {
 export const descrever = (q: Qtds) =>
   Object.entries(q).filter(([, n]) => n > 0).map(([nome, n]) => (nome === CONFERENCIA ? nome : `${n} ${nome}`)).join(' • ');
 
-// UH 1328 → 3º andar do bloco 1. shortcut: supõe UH de 4 dígitos (bloco + andar + quarto); confirmar com o hotel.
-export const grupoAndar = (uh: string) => `${uh[1]}º Andar (${uh[0]}${uh[1]}00)`;
+// UH 1328 (ou andar "13") → Prédio 1 · 3º andar.
+export const nomeAndar = (uh: string) => `Prédio ${uh[0]} · ${uh[1]}º andar`;
 
 // Soma o que o operador precisa pegar na copa para os pedidos em rota (conferência não é item a levar).
 export function resumoCopa(pedidos: Pedido[], operadorId: number) {

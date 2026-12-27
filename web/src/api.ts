@@ -8,7 +8,9 @@ export async function api<T = unknown>(caminho: string, corpo?: unknown): Promis
     method: corpo === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
-  });
+    // Só leitura tem prazo: gravação cortada no meio poderia ser lançada duas vezes.
+    signal: corpo === undefined ? AbortSignal.timeout(10_000) : undefined,
+  }).catch(() => { throw new Error('Sem conexão com o servidor. Confira o Wi-Fi e tente de novo.'); });
   const dados = await r.json().catch(() => ({}));
   if (r.status === 401 && caminho !== '/login') {
     localStorage.removeItem('token');

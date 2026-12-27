@@ -4,12 +4,12 @@
   --color-superficie: #F4F4F5;
   --color-tinta: #09090B;
   --color-sangue: #991B1B;
-  --color-ambar: #D97706;
+  --color-ambar: #B45309; /* escuro o bastante para texto (4,5:1) */
 }
 body { background: var(--color-fundo); color: var(--color-tinta); }
 @layer base {
   /* Sem zoom por toque duplo; anel de foco só no teclado. */
-  button { touch-action: manipulation; }
+  button { touch-action: manipulation; transition: background-color .15s, border-color .15s; }
   button:not(:disabled) { cursor: pointer; }
   button:focus-visible { outline: 2px solid var(--color-tinta); outline-offset: 2px; }
 }

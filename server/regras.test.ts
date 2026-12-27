@@ -22,6 +22,16 @@ test('ciclo assumir → entregar → desfazer', () => {
   assert.throws(() => aplicar(p2, { tipo: 'desfazer' }, ana, new Date(agora.getTime() + 60_000)), /acabou/);
 });
 
+test('recepção devolve à fila e outro operador assume', () => {
+  const daAna = pedido({ status: 'EM_ROTA', operadorId: ana.id, cobrado: true });
+  assert.throws(() => aplicar(daAna, { tipo: 'devolver' }, bia), /Sem permissão/);
+  assert.throws(() => aplicar(pedido(), { tipo: 'devolver' }, rec), /não está com nenhum/);
+  const livre = { ...daAna, ...aplicar(daAna, { tipo: 'devolver' }, rec) };
+  assert.equal(livre.cobrado, true);
+  assert.throws(() => aplicar(livre, { tipo: 'entregar' }, ana), /não está com você/);
+  assert.equal(aplicar(livre, { tipo: 'assumir' }, bia).operadorId, bia.id);
+});
+
 test('papéis', () => {
   assert.throws(() => aplicar(pedido(), { tipo: 'assumir' }, rec), /permissão/);
   assert.throws(() => aplicar(pedido(), { tipo: 'cobrar' }, ana), /permissão/);
